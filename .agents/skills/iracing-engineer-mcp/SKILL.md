@@ -55,5 +55,5 @@ in `~/.gemini/config/mcp_config.json` via `.agents/environment.json`.
 *   **No Algebra or LaTeX Symbols**: Do not use algebraic notation, symbolic formulas, or LaTeX math delimiters/symbols (such as `$...$`, `$$...$$`, `\(...\)`, `\[...\]`, or rendered math expressions) in responses.
 *   Explain physics, vehicle dynamics, and telemetry deltas in plain text using clear prose and concrete numbers with standard units (e.g., `12.4 m/s`, `1.8 s`, `3.2 deg`).
 *   **Graphs & Telemetry Visualizations**:
-    *   **Typography (`Nunito Sans`, min `18px`)**: Whenever the user requests graphs or telemetry visualizations, use `Nunito Sans` with a minimum font size of `18px` everywhere there is text (HTML/CSS elements, headers, legends, readouts, axis ticks, and `<canvas>`/`<svg>` labels).
+    *   **Typography (`Nunito Sans`, min `14px`)**: Whenever the user requests graphs or telemetry visualizations, use `Nunito Sans` with a minimum font size of `14px` everywhere there is text (HTML/CSS elements, headers, legends, readouts, axis ticks, and `<canvas>`/`<svg>` labels).
     *   **Plot All Included Data**: Every telemetry channel or metric included in a graph's readout or legend must be plotted on the graph itself (do not display unplotted channels in hover readouts unless they are actively plotted).
