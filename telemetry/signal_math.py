@@ -81,6 +81,17 @@ OPTIONAL_CHANNELS = (
     "abs_active",
     "gear",
     "rpm",
+    "clutch",
+    "gps_lat",
+    "gps_lon",
+    "brake_line_press",
+    "yaw_rad",
+    "pitch_rad",
+    "roll_rad",
+    "ride_height_fl",
+    "ride_height_fr",
+    "ride_height_rl",
+    "ride_height_rr",
 )
 
 
@@ -170,6 +181,25 @@ class CornerAnalysisResult:
     user_min_gear: int = 0
     ref_min_gear: int = 0
     user_late_downshifts_after_turn_in: int = 0
+    # Explicit You vs. Benchmark comparison scalars for tables & graph markers
+    user_peak_brake_pct: float = 0.0
+    ref_peak_brake_pct: float = 0.0
+    user_turn_in_s_m: float = 0.0
+    ref_turn_in_s_m: float = 0.0
+    user_mean_abs_steering_deg: float = 0.0
+    ref_mean_abs_steering_deg: float = 0.0
+    user_max_abs_steering_deg: float = 0.0
+    ref_max_abs_steering_deg: float = 0.0
+    user_full_throttle_s_m: float = 0.0
+    ref_full_throttle_s_m: float = 0.0
+    user_peak_lat_g: float = 0.0
+    ref_peak_lat_g: float = 0.0
+    user_peak_braking_g: float = 0.0
+    ref_peak_braking_g: float = 0.0
+    user_min_rpm: float = 0.0
+    ref_min_rpm: float = 0.0
+    user_max_rpm: float = 0.0
+    ref_max_rpm: float = 0.0
     # Extended boolean flags
     early_braking_overslow: bool = False
     late_braking_overshoot: bool = False
@@ -257,7 +287,10 @@ def _to_channel_dict(lap_data: Any) -> dict[str, np.ndarray]:
     }
     for opt_col in OPTIONAL_CHANNELS:
         if opt_col in raw and np.asarray(raw[opt_col]).size == n:
-            out[opt_col] = np.asarray(raw[opt_col], dtype=float)
+            arr = np.asarray(raw[opt_col], dtype=float)
+            if opt_col == "clutch" and np.nanmax(arr) > 1.5:
+                arr = arr / 100.0
+            out[opt_col] = arr
 
     return out
 
@@ -955,6 +988,29 @@ def analyze_corner_segment(
         s, r_b, r_turn_in_idx, r_apex_idx, abs_active=r_abs, gear=r_gear
     )
 
+    # Explicit You vs. Benchmark table & marker scalars
+    u_peak_brake_pct = float(np.max(u_b) * 100.0) if u_b.size else 0.0
+    r_peak_brake_pct = float(np.max(r_b) * 100.0) if r_b.size else 0.0
+    u_turn_in_s = float(s[u_turn_in_idx])
+    r_turn_in_s = float(s[r_turn_in_idx])
+    steer_start = min(common_turn_in, common_apex)
+    steer_end = max(common_turn_in, common_apex)
+    u_mean_abs_steer = float(np.mean(np.abs(u_st[steer_start : steer_end + 1]))) if u_st.size else 0.0
+    r_mean_abs_steer = float(np.mean(np.abs(r_st[steer_start : steer_end + 1]))) if r_st.size else 0.0
+    u_max_abs_steer = float(np.max(np.abs(u_st))) if u_st.size else 0.0
+    r_max_abs_steer = float(np.max(np.abs(r_st))) if r_st.size else 0.0
+    u_peak_lat_g = float(np.max(np.abs(u_ay))) if u_ay.size else 0.0
+    r_peak_lat_g = float(np.max(np.abs(r_ay))) if r_ay.size else 0.0
+    u_peak_braking_g = float(abs(min(0.0, float(np.min(u_ax))))) if u_ax.size else 0.0
+    r_peak_braking_g = float(abs(min(0.0, float(np.min(r_ax))))) if r_ax.size else 0.0
+
+    u_rpm = user_aligned["rpm"][mask] if "rpm" in user_aligned else None
+    r_rpm = ref_aligned["rpm"][mask] if "rpm" in ref_aligned else None
+    u_min_rpm = float(np.min(u_rpm)) if u_rpm is not None and u_rpm.size else 0.0
+    r_min_rpm = float(np.min(r_rpm)) if r_rpm is not None and r_rpm.size else 0.0
+    u_max_rpm = float(np.max(u_rpm)) if u_rpm is not None and u_rpm.size else 0.0
+    r_max_rpm = float(np.max(r_rpm)) if r_rpm is not None and r_rpm.size else 0.0
+
     flaws: list[DetectedFlaw] = []
 
     # Check 1: Braking Rate
@@ -1344,6 +1400,24 @@ def analyze_corner_segment(
         user_min_gear=u_min_gear,
         ref_min_gear=r_min_gear,
         user_late_downshifts_after_turn_in=u_late_shifts,
+        user_peak_brake_pct=round(u_peak_brake_pct, 1),
+        ref_peak_brake_pct=round(r_peak_brake_pct, 1),
+        user_turn_in_s_m=round(u_turn_in_s, 2),
+        ref_turn_in_s_m=round(r_turn_in_s, 2),
+        user_mean_abs_steering_deg=round(u_mean_abs_steer, 2),
+        ref_mean_abs_steering_deg=round(r_mean_abs_steer, 2),
+        user_max_abs_steering_deg=round(u_max_abs_steer, 2),
+        ref_max_abs_steering_deg=round(r_max_abs_steer, 2),
+        user_full_throttle_s_m=round(u_wot_s, 2),
+        ref_full_throttle_s_m=round(r_wot_s, 2),
+        user_peak_lat_g=round(u_peak_lat_g, 2),
+        ref_peak_lat_g=round(r_peak_lat_g, 2),
+        user_peak_braking_g=round(u_peak_braking_g, 2),
+        ref_peak_braking_g=round(r_peak_braking_g, 2),
+        user_min_rpm=round(u_min_rpm, 0),
+        ref_min_rpm=round(r_min_rpm, 0),
+        user_max_rpm=round(u_max_rpm, 0),
+        ref_max_rpm=round(r_max_rpm, 0),
         early_braking_overslow=is_early_braking,
         late_braking_overshoot=is_late_braking,
         missing_trail_brake_overlap=is_missing_trail,
