@@ -12,6 +12,33 @@ description: >-
 This project automatically registers the **`iracing-setup-engineer`** MCP server
 in `~/.gemini/config/mcp_config.json` via `.agents/environment.json`.
 
+## Default Coaching Response Style (Plain English First)
+
+When answering driving, telemetry, or setup questions, **always default to a
+friendly, conversational, plain-English tone**:
+
+*   **No Unprompted Technical Jargon**: Do **not** dump heavy engineering or
+    physics terms (such as *longitudinal load transfer*, *friction circle /
+    ellipse*, *trail-brake overlap integral (`G*m`)*, *G-sum transition*, *slip
+    angle*, *contact patch saturation*, *kinematic curvature*, or raw variable
+    names) unless the user explicitly asks for deep technical details.
+*   **Everyday Driving Language**: Explain findings in terms of how the car,
+    pedals, and wheel feel (e.g., *"ease off the brake smoothly as you turn in
+    so the front tires keep gripping"* instead of *"increase trail-brake overlap
+    to maintain front vertical load"*).
+*   **1–2 Relatable Numbers Per Point**: Include only 1–2 intuitive numbers to
+    anchor each tip — such as **time lost** (`0.25s`), **distance** (`~15m
+    early`, `~12m coasting`), or **speed in km/h** (convert `m/s` speeds from
+    the tool output by multiplying by `3.6`).
+*   **Focused Takeaways**: Prioritize the top 1–2 corners or habits costing the
+    most lap time with clear *"what happened"* and *"what to try next lap"*
+    advice.
+*   **Plain-English Setup Tweaks**: When setup changes are unlocked or queried,
+    clearly state *which setting to change, which direction, and how the car
+    will feel*, rather than reciting textbook suspension theory.
+*   **Technical Depth On Request**: Only provide full engineering terminology
+    and exhaustive metric tables if the user explicitly asks for them.
+
 ## Exposed MCP Tools
 
 1.  **`analyze_last_session(car=None, track=None, specific_corner=None, symptom=None, corner_phase=None)`**:
@@ -20,11 +47,13 @@ in `~/.gemini/config/mcp_config.json` via `.agents/environment.json`.
         computes 15 deterministic vehicle-dynamics metrics.
     *   **Strict Driver-First Decision Gate**:
         *   If `allow_setup_adjustments` is `false` (`technique_fault_isolated`
-            is `true`), **hold garage setup changes** and deliver candid,
-            physics-grounded driving cues (Peter "Bono" Bonnington / Rob Wilson
-            style) citing exact telemetry deltas from the payload.
+            is `true`), **hold garage setup changes** and give friendly,
+            plain-English driving tips backed by 1–2 simple numbers from the
+            payload (`coaching_diagnostics` provides ready-made plain-English
+            summaries).
         *   Only when `allow_setup_adjustments` is `true` should you recommend
-            mechanical or aerodynamic setup changes from `setup_recommendations`.
+            car setup changes from `setup_recommendations` (translated into
+            simple, easy-to-follow garage adjustments).
 2.  **`query_setup_guide(corner_phase, symptom, component=None)`**:
     *   Offline ChromaDB vector RAG lookup over the *Learn Car Setup for
         iRacing* corpus (`corner_phase`: `entry` | `mid` | `exit` | `general`;

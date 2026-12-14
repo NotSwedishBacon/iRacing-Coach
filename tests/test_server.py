@@ -273,6 +273,60 @@ def test_antigravity_env_setup_files() -> None:
     assert skill_md.is_file()
     skill_text = skill_md.read_text(encoding="utf-8")
     assert skill_text.startswith("---\nname: iracing-engineer-mcp\n")
+    assert "Plain English First" in skill_text
+
+
+def test_plain_english_coaching_persona_and_flaw_translations() -> None:
+    """Verify default coaching prompt and diagnostics use approachable plain English without raw physics jargon."""
+    from mcp_server.persona_prompts import (
+        RACE_ENGINEER_SYSTEM_PROMPT,
+        format_coaching_brief,
+        translate_flaw_to_plain_english,
+    )
+
+    assert "PLAIN ENGLISH FIRST" in RACE_ENGINEER_SYSTEM_PROMPT
+    assert "1–2" in RACE_ENGINEER_SYSTEM_PROMPT
+    assert "explicitly asks" in RACE_ENGINEER_SYSTEM_PROMPT
+
+    sample_flaws = [
+        {"code": "lazy_brake_hit", "corner_name": "Turn 1", "metric_value": 0.34, "reference_value": 0.08},
+        {"code": "abrupt_brake_release", "corner_name": "Turn 1", "metric_value": 16.5, "reference_value": 2.0},
+        {"code": "missing_trail_brake_overlap", "corner_name": "Turn 2", "metric_value": 3.2, "reference_value": 20.0},
+        {"code": "overslow_exit_compromise", "corner_name": "Turn 3", "metric_value": -2.5, "reference_value": 0.0},
+    ]
+
+    for flaw in sample_flaws:
+        tip = translate_flaw_to_plain_english(flaw)
+        lowered = tip.lower()
+        assert "g*m" not in lowered
+        assert "friction circle" not in lowered
+        assert "contact patch" not in lowered
+        assert "pitch transfer" not in lowered
+
+    # Verify m/s exit loss (-2.5 m/s) is converted to km/h (9 km/h)
+    exit_tip = translate_flaw_to_plain_english(sample_flaws[-1])
+    assert "9 km/h" in exit_tip
+
+    brief = format_coaching_brief(
+        {
+            "allow_setup_adjustments": False,
+            "flaws": sample_flaws,
+            "top_time_loss_corners": [
+                {
+                    "corner_name": "Turn 1",
+                    "combined_time_loss_s": 0.284,
+                    "time_loss_entry_s": 0.19,
+                    "time_loss_mid_s": 0.05,
+                    "time_loss_exit_s": 0.02,
+                    "time_loss_straight_s": 0.024,
+                }
+            ],
+        }
+    )
+    assert "HOLD SETUP CHANGES" in brief
+    assert "0.28s lost, mostly on corner entry" in brief
+    assert "g*m" not in brief.lower()
+
 
 
 

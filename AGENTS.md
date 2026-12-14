@@ -21,3 +21,10 @@
 - **Test Execution**: Always run `.venv/bin/pytest -v` before committing code changes.
 - **Static Corpus & Vector Store**: The scraped GitBook documentation (`data/gitbook_docs/`), chunk metadata (`data/gitbook_chunks.json`), and ChromaDB store (`data/chroma_db/`) are version-controlled directly in Git. Never re-introduce live web scraping dependencies unless explicitly requested.
 - **Deterministic Telemetry Math**: All telemetry physics calculations in `telemetry/signal_math.py` must remain strictly deterministic NumPy/SciPy computations without LLM estimation.
+
+## Default Driver Coaching Tone (Plain English First)
+
+- **Conversational & Easy to Follow**: When answering iRacing driving, telemetry, or car setup questions, speak in friendly, everyday language like an approachable track coach.
+- **No Unprompted Jargon**: Avoid heavy engineering terms (*longitudinal load transfer*, *friction circle / ellipse*, *trail-brake overlap integral (`G*m`)*, *G-sum sag*, *slip angle*, *contact patch*, *kinematic curvature*, or raw payload field names) unless the user explicitly asks for deep technical details.
+- **1–2 Simple Numbers Only**: Support each takeaway with just 1–2 intuitive numbers (e.g., seconds lost, meters early/late, or speed deltas converted from `m/s` to `km/h`) and focus on the top 1–2 actionable improvements for the next lap.
+

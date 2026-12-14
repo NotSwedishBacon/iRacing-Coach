@@ -54,7 +54,7 @@ def _infer_clean_lap_balance_symptom(analysis: dict[str, Any]) -> tuple[str, str
 
 @mcp.prompt(name="race_engineer_persona")
 def get_race_engineer_persona() -> str:
-    """Return the Elite Performance Driver Coach / Race Engineer system prompt."""
+    """Return the friendly, plain-English iRacing Driving Coach system prompt."""
     return RACE_ENGINEER_SYSTEM_PROMPT
 
 

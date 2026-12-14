@@ -2,7 +2,7 @@
 
 A production-ready **Model Context Protocol (MCP)** server that combines **Garage61 60 Hz telemetry ingestion**, a **deterministic NumPy/SciPy vehicle dynamics engine**, and a **ChromaDB Vector RAG** built from the [Learn Car Setup for iRacing GitBook](https://learnsetup.gitbook.io/learn-car-setup-for-iracing).
 
-Designed around an **Elite Performance Driver Coach & Chief Race Engineer** persona (Peter "Bono" Bonnington / Rob Wilson style), the server enforces a strict **Driver-First Engineering Decision Gate**: it mathematically isolates driver input flaws from mechanical balance limitations and holds garage setup adjustments until driving inputs are verified clean.
+Designed around an approachable, **Plain-English Driving Coach** persona (with full race-engineer depth available whenever asked), the server enforces a strict **Driver-First Engineering Decision Gate**: it mathematically isolates driver input flaws from mechanical balance limitations, translates findings into simple driving tips with 1–2 relatable numbers, and holds garage setup adjustments until driving inputs are verified clean.
 
 ---
 
@@ -28,7 +28,7 @@ iracing-engineer-mcp/
 │   └── vector_store.py       # Persistent ChromaDB vector store (`all-MiniLM-L6-v2`) & query interface
 ├── mcp_server/
 │   ├── server.py             # FastMCP("iracing-setup-engineer") tools & decision gate orchestration
-│   └── persona_prompts.py    # Bono / Rob Wilson coaching system prompt & diagnostics formatter
+│   └── persona_prompts.py    # Plain-English coaching system prompt & diagnostics translator
 └── tests/
     ├── test_math.py          # Synthetic telemetry unit tests for deterministic physics checks
     └── test_server.py        # RAG ingestion, Garage61 API client, and MCP decision gate tests
