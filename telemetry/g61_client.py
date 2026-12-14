@@ -493,7 +493,6 @@ COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "speed": ("speed", "Speed", "Velocity", "v", "speed_mps", "speed_kph"),
     "brake": ("brake", "Brake", "BrakeRaw", "brake_pct"),
     "throttle": ("throttle", "Throttle", "ThrottleRaw", "throttle_pct"),
-    "clutch": ("clutch", "Clutch", "ClutchRaw", "clutch_pct"),
     "steering_deg": ("steering_deg", "SteeringWheelAngle", "Steer", "steering", "delta_deg"),
     "lat_accel_g": ("lat_accel_g", "LatAccel", "ay", "lat_g", "G_lat"),
     "lon_accel_g": ("lon_accel_g", "LongAccel", "ax", "lon_g", "G_lon"),
@@ -501,16 +500,6 @@ COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "abs_active": ("abs_active", "BrakeABSactive", "ABSActive", "ABS", "abs"),
     "gear": ("gear", "Gear", "gear_num"),
     "rpm": ("rpm", "RPM", "EngineRPM"),
-    "gps_lat": ("gps_lat", "Lat", "Latitude", "lat"),
-    "gps_lon": ("gps_lon", "Lon", "Longitude", "lon", "Lng"),
-    "brake_line_press": ("brake_line_press", "BrakeLinePress", "LFbrakeLinePress"),
-    "yaw_rad": ("yaw_rad", "Yaw"),
-    "pitch_rad": ("pitch_rad", "Pitch"),
-    "roll_rad": ("roll_rad", "Roll"),
-    "ride_height_fl": ("ride_height_fl", "LFrideHeight"),
-    "ride_height_fr": ("ride_height_fr", "RFrideHeight"),
-    "ride_height_rl": ("ride_height_rl", "LRrideHeight"),
-    "ride_height_rr": ("ride_height_rr", "RRrideHeight"),
 }
 
 
@@ -553,8 +542,8 @@ def normalize_telemetry_columns(df: pd.DataFrame) -> pd.DataFrame:
         lon_vals = df["LongAccel"].astype(float)
         out["lon_accel_g"] = lon_vals / 9.80665 if lon_vals.abs().max() > 6.0 else lon_vals
 
-    # Normalize brake, throttle, and clutch to [0.0, 1.0] if reported in [0, 100]%
-    for pedal_col in ("brake", "throttle", "clutch"):
+    # Normalize brake and throttle to [0.0, 1.0] if reported in [0, 100]%
+    for pedal_col in ("brake", "throttle"):
         if pedal_col in out.columns:
             vals = out[pedal_col].astype(float)
             if vals.max() > 1.5:
