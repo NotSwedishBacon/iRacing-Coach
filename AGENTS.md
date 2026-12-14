@@ -21,3 +21,8 @@
 - **Test Execution**: Always run `.venv/bin/pytest -v` before committing code changes.
 - **Static Corpus & Vector Store**: The scraped GitBook documentation (`data/gitbook_docs/`), chunk metadata (`data/gitbook_chunks.json`), and ChromaDB store (`data/chroma_db/`) are version-controlled directly in Git. Never re-introduce live web scraping dependencies unless explicitly requested.
 - **Deterministic Telemetry Math**: All telemetry physics calculations in `telemetry/signal_math.py` must remain strictly deterministic NumPy/SciPy computations without LLM estimation.
+
+## Graph & Visualization Standards
+
+- **Font**: Whenever the user requests graphs or telemetry visualizations, use `Nunito Sans` everywhere there is text (HTML/CSS, legends, readouts, axis labels, and `<canvas>`/`<svg>` text), with a minimum font size of `14px`.
+- **Plot All Included Data**: If a telemetry channel or metric is included in a graph's readout or summary, it must also be plotted on the graph itself.
