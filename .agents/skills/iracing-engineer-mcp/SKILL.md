@@ -12,32 +12,34 @@ description: >-
 This project automatically registers the **`iracing-setup-engineer`** MCP server
 in `~/.gemini/config/mcp_config.json` via `.agents/environment.json`.
 
-## Default Coaching Response Style (Plain English First)
+## Default Coaching Response Style ("You vs. Benchmark" Data, Zero Algebra)
 
-When answering driving, telemetry, or setup questions, **always default to a
-friendly, conversational, plain-English tone**:
+When answering driving, telemetry, or setup questions, give **specific,
+data-backed "You (A) vs. Benchmark (B)" coaching** written in clean motorsport
+English — **without** algebra, LaTeX math symbols, or showing mathematical
+"workings out":
 
-*   **No Unprompted Technical Jargon**: Do **not** dump heavy engineering or
-    physics terms (such as *longitudinal load transfer*, *friction circle /
-    ellipse*, *trail-brake overlap integral (`G*m`)*, *G-sum transition*, *slip
-    angle*, *contact patch saturation*, *kinematic curvature*, or raw variable
-    names) unless the user explicitly asks for deep technical details.
-*   **Everyday Driving Language**: Explain findings in terms of how the car,
-    pedals, and wheel feel (e.g., *"ease off the brake smoothly as you turn in
-    so the front tires keep gripping"* instead of *"increase trail-brake overlap
-    to maintain front vertical load"*).
-*   **1–2 Relatable Numbers Per Point**: Include only 1–2 intuitive numbers to
-    anchor each tip — such as **time lost** (`0.25s`), **distance** (`~15m
-    early`, `~12m coasting`), or **speed in km/h** (convert `m/s` speeds from
-    the tool output by multiplying by `3.6`).
-*   **Focused Takeaways**: Prioritize the top 1–2 corners or habits costing the
-    most lap time with clear *"what happened"* and *"what to try next lap"*
-    advice.
-*   **Plain-English Setup Tweaks**: When setup changes are unlocked or queried,
-    clearly state *which setting to change, which direction, and how the car
-    will feel*, rather than reciting textbook suspension theory.
-*   **Technical Depth On Request**: Only provide full engineering terminology
-    and exhaustive metric tables if the user explicitly asks for them.
+*   **Show the Concrete "A vs. B" Numbers**: Do **not** hide useful telemetry!
+    Present exact comparisons clearly:
+    *   Minimum / apex speeds and exit speeds in **km/h** (multiply `m/s` by
+        `3.6`, e.g., *"103.4 km/h vs. 109.9 km/h (-6.5 km/h)"*).
+    *   Corner and phase time losses (*"losing 0.10s mid-corner and 0.13s on
+        exit"*).
+    *   Gears, peak brake %, braking point offsets (`m`), coasting distance
+        (`m`), ABS distance (`78 m vs. 38 m`), and extra steering lock
+        (`+15.4°`).
+*   **Zero Algebra, LaTeX Variables, or Formula Workings-Out**:
+    *   **Never** write `$v_{\min}$`, `v_min`, `$v_{\text{exit}}$`, `$\Delta s$`,
+        `$\Delta t$`, or subscripted math symbols — write **"minimum speed"**
+        (or **"apex speed"**), **"exit speed"**, **"braking point"**, **"time
+        lost"**.
+    *   **Never** write equations like `$G_{\text{total}} = \sqrt{a_x^2 +
+        a_y^2}$`, integrals (`Brake * |a_y|`, `G*m`), derivatives
+        (`|d(Brake)/ds|`), internal threshold checks (`> 12.0 deg threshold`),
+        or raw JSON field names — write **"combined grip dropped to 0.84G (vs.
+        1.25G)"** or **"released the brakes before turn-in"**.
+*   **Connect Data to Action**: State what the A-vs-B comparison shows, what the
+    car is doing in normal racing language, and what to try on the next lap.
 
 ## Exposed MCP Tools
 
@@ -47,13 +49,11 @@ friendly, conversational, plain-English tone**:
         computes 15 deterministic vehicle-dynamics metrics.
     *   **Strict Driver-First Decision Gate**:
         *   If `allow_setup_adjustments` is `false` (`technique_fault_isolated`
-            is `true`), **hold garage setup changes** and give friendly,
-            plain-English driving tips backed by 1–2 simple numbers from the
-            payload (`coaching_diagnostics` provides ready-made plain-English
-            summaries).
+            is `true`), **hold garage setup changes** and deliver clear *"You
+            vs. Benchmark"* driving cues using clean motorsport terms (no
+            algebra or formulas).
         *   Only when `allow_setup_adjustments` is `true` should you recommend
-            car setup changes from `setup_recommendations` (translated into
-            simple, easy-to-follow garage adjustments).
+            car setup changes from `setup_recommendations`.
 2.  **`query_setup_guide(corner_phase, symptom, component=None)`**:
     *   Offline ChromaDB vector RAG lookup over the *Learn Car Setup for
         iRacing* corpus (`corner_phase`: `entry` | `mid` | `exit` | `general`;

@@ -273,59 +273,87 @@ def test_antigravity_env_setup_files() -> None:
     assert skill_md.is_file()
     skill_text = skill_md.read_text(encoding="utf-8")
     assert skill_text.startswith("---\nname: iracing-engineer-mcp\n")
-    assert "Plain English First" in skill_text
+    assert "Zero Algebra" in skill_text
 
 
-def test_plain_english_coaching_persona_and_flaw_translations() -> None:
-    """Verify default coaching prompt and diagnostics use approachable plain English without raw physics jargon."""
+def test_a_vs_b_coaching_persona_and_no_algebra_translations() -> None:
+    """Verify coaching prompt and diagnostics show concrete 'You vs. Benchmark' numbers with zero algebra or workings-out."""
     from mcp_server.persona_prompts import (
         RACE_ENGINEER_SYSTEM_PROMPT,
         format_coaching_brief,
         translate_flaw_to_plain_english,
     )
 
-    assert "PLAIN ENGLISH FIRST" in RACE_ENGINEER_SYSTEM_PROMPT
-    assert "1–2" in RACE_ENGINEER_SYSTEM_PROMPT
-    assert "explicitly asks" in RACE_ENGINEER_SYSTEM_PROMPT
+    assert "ZERO ALGEBRA" in RACE_ENGINEER_SYSTEM_PROMPT
+    assert "You vs. Benchmark" in RACE_ENGINEER_SYSTEM_PROMPT
+    assert "FORBIDDEN" in RACE_ENGINEER_SYSTEM_PROMPT
+
+    turn_2_corner = {
+        "corner_number": 2,
+        "corner_name": "Turn 2",
+        "user_v_min": 28.7222,  # 103.4 km/h
+        "ref_v_min": 30.5278,   # 109.9 km/h
+        "user_v_exit": 40.0,    # 144.0 km/h
+        "ref_v_exit": 42.5,     # 153.0 km/h
+        "full_throttle_offset_m": 14.0,
+        "user_min_gear": 2,
+        "ref_min_gear": 3,
+    }
 
     sample_flaws = [
-        {"code": "lazy_brake_hit", "corner_name": "Turn 1", "metric_value": 0.34, "reference_value": 0.08},
-        {"code": "abrupt_brake_release", "corner_name": "Turn 1", "metric_value": 16.5, "reference_value": 2.0},
-        {"code": "missing_trail_brake_overlap", "corner_name": "Turn 2", "metric_value": 3.2, "reference_value": 20.0},
-        {"code": "overslow_exit_compromise", "corner_name": "Turn 3", "metric_value": -2.5, "reference_value": 0.0},
+        {"code": "g_sum_sag", "corner_number": 2, "corner_name": "Turn 2", "metric_value": 0.84, "reference_value": 1.25},
+        {"code": "steering_scrub", "corner_number": 2, "corner_name": "Turn 2", "metric_value": 15.4, "reference_value": 0.0},
+        {"code": "excessive_abs_intervention", "corner_number": 2, "corner_name": "Turn 2", "metric_value": 78.0, "reference_value": 38.0},
+        {"code": "missing_trail_brake_overlap", "corner_number": 2, "corner_name": "Turn 2", "metric_value": 3.2, "reference_value": 20.0},
+        {"code": "overslow_exit_compromise", "corner_number": 2, "corner_name": "Turn 2", "metric_value": -2.5, "reference_value": 0.0},
     ]
 
     for flaw in sample_flaws:
-        tip = translate_flaw_to_plain_english(flaw)
+        tip = translate_flaw_to_plain_english(flaw, corner=turn_2_corner)
         lowered = tip.lower()
+        assert "v_min" not in lowered
+        assert "sqrt" not in lowered
+        assert "a_x" not in lowered
         assert "g*m" not in lowered
-        assert "friction circle" not in lowered
-        assert "contact patch" not in lowered
-        assert "pitch transfer" not in lowered
+        assert "threshold" not in lowered
 
-    # Verify m/s exit loss (-2.5 m/s) is converted to km/h (9 km/h)
-    exit_tip = translate_flaw_to_plain_english(sample_flaws[-1])
-    assert "9 km/h" in exit_tip
+    # Verify concrete A-vs-B telemetry numbers are preserved
+    g_tip = translate_flaw_to_plain_english(sample_flaws[0], corner=turn_2_corner)
+    assert "0.84G vs. 1.25G" in g_tip
+
+    scrub_tip = translate_flaw_to_plain_english(sample_flaws[1], corner=turn_2_corner)
+    assert "+15.4°" in scrub_tip
+    assert "103.4 km/h vs. 109.9 km/h" in scrub_tip
+    assert "-6.5 km/h" in scrub_tip
+
+    abs_tip = translate_flaw_to_plain_english(sample_flaws[2], corner=turn_2_corner)
+    assert "78m vs. 38m" in abs_tip
 
     brief = format_coaching_brief(
         {
             "allow_setup_adjustments": False,
             "flaws": sample_flaws,
+            "corners": [turn_2_corner],
             "top_time_loss_corners": [
                 {
-                    "corner_name": "Turn 1",
-                    "combined_time_loss_s": 0.284,
-                    "time_loss_entry_s": 0.19,
-                    "time_loss_mid_s": 0.05,
-                    "time_loss_exit_s": 0.02,
-                    "time_loss_straight_s": 0.024,
+                    "corner_name": "Turn 2",
+                    "combined_time_loss_s": 0.231,
+                    "time_loss_entry_s": 0.000,
+                    "time_loss_mid_s": 0.102,
+                    "time_loss_exit_s": 0.129,
+                    "time_loss_straight_s": 0.000,
                 }
             ],
         }
     )
     assert "HOLD SETUP CHANGES" in brief
-    assert "0.28s lost, mostly on corner entry" in brief
+    assert "+0.231s total" in brief
+    assert "Mid-corner +0.102s" in brief
+    assert "Exit +0.129s" in brief
+    assert "103.4 km/h vs. 109.9 km/h" in brief
+    assert "v_min" not in brief.lower()
     assert "g*m" not in brief.lower()
+
 
 
 

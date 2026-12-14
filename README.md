@@ -2,7 +2,7 @@
 
 A production-ready **Model Context Protocol (MCP)** server that combines **Garage61 60 Hz telemetry ingestion**, a **deterministic NumPy/SciPy vehicle dynamics engine**, and a **ChromaDB Vector RAG** built from the [Learn Car Setup for iRacing GitBook](https://learnsetup.gitbook.io/learn-car-setup-for-iracing).
 
-Designed around an approachable, **Plain-English Driving Coach** persona (with full race-engineer depth available whenever asked), the server enforces a strict **Driver-First Engineering Decision Gate**: it mathematically isolates driver input flaws from mechanical balance limitations, translates findings into simple driving tips with 1–2 relatable numbers, and holds garage setup adjustments until driving inputs are verified clean.
+Designed around an approachable, data-driven **Race Engineer & Driver Coach** persona, the server enforces a strict **Driver-First Engineering Decision Gate**: it mathematically isolates driver input flaws from mechanical balance limitations, presents clear **"You vs. Benchmark"** telemetry numbers in plain motorsport language (without algebra, LaTeX variables, or formula workings-out), and holds garage setup adjustments until driving inputs are verified clean.
 
 ---
 
