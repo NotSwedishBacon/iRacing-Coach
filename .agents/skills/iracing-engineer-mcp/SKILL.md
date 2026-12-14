@@ -30,18 +30,22 @@ algebra, LaTeX math symbols, or showing mathematical "workings out":
     *   Use practical motorsport units: speeds in **km/h** (`m/s * 3.6`), time
         deltas in **s**, distances in **m**, pedals in **%**, steering in **°**,
         grip in **G**, and integer **gears**.
-*   **Always Include "Your Lap Overlaid on Benchmark" Telemetry Graphs**:
+*   **Always Include "Your Lap Overlaid on Benchmark" Telemetry Graphs (Problem Section Only)**:
     *   Whenever telemetry is analyzed, render interactive overlaid graphs
         (using the `generative_ui` skill to save a theme-aware HTML artifact via
         `write_to_file` with `ArtifactMetadata`, powered by the deterministic
         aligned traces from `analyze_last_session["focus_corner_traces"]` or
         `get_telemetry_overlay`).
+    *   **Target ONLY the specific corner or section highlighted as a
+        problem** — do **not** graph the whole lap unless the driver explicitly
+        asks for a full-lap trace.
     *   Overlay **Your Lap (solid line)** directly on **Benchmark Lap (dashed
         line)** along the identical distance axis (`m`), with key markers
         (Braking Point, Turn-In, Apex, Full Throttle) and coasting / ABS zone
         shading.
-    *   Cover **all available channels** using tabbed views (or selectable
-        channel toggles) rather than stopping at only brake and steering:
+    *   Cover **all available channels** for that problem corner using tabbed
+        views (or selectable channel toggles) rather than stopping at only brake
+        and steering:
         *   **Core Traces**: Cumulative Time Delta (`s`), Speed (`km/h`),
             Throttle & Brake Pedals (`%` + ABS/coasting shading), Steering Wheel
             Angle (`°`), Combined Grip / Total G (`G`).
@@ -82,18 +86,19 @@ algebra, LaTeX math symbols, or showing mathematical "workings out":
     *   Returns ready-to-render `comparison_tables` (`lap_overview_markdown` +
         `corner_tables_markdown`), `coaching_diagnostics`, `available_graph_channels`,
         and `focus_corner_traces` (spatially-aligned You-vs-Benchmark traces for
-        the focus corner across all available channels).
+        the focus problem corner across all available channels).
     *   **Strict Driver-First Decision Gate**:
         *   If `allow_setup_adjustments` is `false` (`technique_fault_isolated`
             is `true`), **hold garage setup changes** and deliver clear *"You
             vs. Benchmark"* tables, overlaid graphs, and driving cues.
         *   Only when `allow_setup_adjustments` is `true` should you recommend
             car setup changes from `setup_recommendations`.
-2.  **`get_telemetry_overlay(car=None, track=None, specific_corner=None, user_lap_id=None, reference_lap_id=None, channels=None, max_points=160, include_svg=False, include_html=False, output_html_path=None)`**:
-    *   Extracts spatially-aligned **Your Lap vs. Benchmark** trace series across
-        all 20 possible telemetry & derived physics overlays (for a specific
-        corner, or the top 3 time-loss corners + full-lap overview), with key
-        event markers, coasting/ABS/counter-steer zones, Markdown comparison
+2.  **`get_telemetry_overlay(car=None, track=None, specific_corner=None, start_m=None, end_m=None, user_lap_id=None, reference_lap_id=None, channels=None, max_corners=1, max_points=160, include_svg=False, include_html=False, output_html_path=None)`**:
+    *   Extracts spatially-aligned **Your Lap vs. Benchmark** trace series
+        targeted **only** to the highlighted problem corner/section
+        (`specific_corner`, `[start_m, end_m]`, or the #1 problem corner — never
+        the whole lap) across all 20 telemetry & derived physics overlays, with
+        key event markers, coasting/ABS/counter-steer zones, Markdown comparison
         tables, and optional pure-Python SVG (`include_svg=True`) or interactive
         HTML dashboard (`include_html=True` / `output_html_path`).
 3.  **`query_setup_guide(corner_phase, symptom, component=None)`**:

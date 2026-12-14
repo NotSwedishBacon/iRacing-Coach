@@ -235,15 +235,21 @@ def get_telemetry_overlay(
     car: str | None = None,
     track: str | None = None,
     specific_corner: int | None = None,
+    start_m: float | None = None,
+    end_m: float | None = None,
     user_lap_id: str | None = None,
     reference_lap_id: str | None = None,
     channels: list[str] | None = None,
+    max_corners: int = 1,
     max_points: int = 160,
     include_svg: bool = False,
     include_html: bool = False,
     output_html_path: str | None = None,
 ) -> dict[str, Any]:
-    """Extract spatially-aligned 'Your Lap vs. Benchmark' overlay traces and charts across ALL available channels.
+    """Extract spatially-aligned 'Your Lap vs. Benchmark' overlay traces targeted to the highlighted problem corner/section.
+
+    By default, graphs ONLY the specific problem corner (`specific_corner`, a custom
+    `[start_m, end_m]` section, or the #1 problem/time-loss corner) — never the whole lap.
 
     Covers up to 20 telemetry & physics overlays (when present in the CSV):
     - Pace & Time: `time_delta`, `speed`, `speed_delta`
@@ -251,9 +257,6 @@ def get_telemetry_overlay(
     - Steering & Balance: `steering`, `steering_rate`, `lat_g`, `yaw_rate`, `understeer_balance`
     - Grip & Line: `combined_g`, `friction_circle` (2D G-G diagram), `grip_utilization`, `racing_line` (2D GPS)
     - Drivetrain & Assists: `gear`, `rpm`, `abs_active`
-
-    Pass `specific_corner` to inspect one corner in full detail, or omit it to retrieve
-    the top 3 time-loss corners plus a full-lap overview trace.
     """
     g61 = Garage61Client()
     resolved_car, resolved_track, resolved_user_id, resolved_ref_id = _resolve_laps_for_comparison(
@@ -281,54 +284,62 @@ def get_telemetry_overlay(
     corners = math_report.get("corners") or []
     top_losses = math_report.get("top_time_loss_corners") or []
 
-    # Determine which corners to extract traces for
-    selected_corners: list[dict[str, Any]] = []
-    if specific_corner is not None:
-        selected_corners = corners[:1]
-    else:
-        top_nums = [int(t["corner_number"]) for t in top_losses[:3] if "corner_number" in t]
-        by_num = {int(c["corner_number"]): c for c in corners if "corner_number" in c}
-        for num in top_nums:
-            if num in by_num:
-                selected_corners.append(by_num[num])
-        if not selected_corners:
-            selected_corners = corners[:3]
-
     corners_traces: list[dict[str, Any]] = []
-    for corner in selected_corners:
+    if start_m is not None and end_m is not None and float(end_m) > float(start_m):
         corners_traces.append(
             extract_overlay_traces(
                 user_aligned=u_aligned,
                 ref_aligned=r_aligned,
-                start_m=float(corner["start_m"]),
-                end_m=float(corner["end_m"]),
-                corner_name=str(corner.get("corner_name", f"Corner {corner.get('corner_number', '?')}")),
-                corner_number=int(corner["corner_number"]),
-                corner_metrics=corner,
+                start_m=float(start_m),
+                end_m=float(end_m),
+                corner_name=f"Section {float(start_m):.0f}m–{float(end_m):.0f}m",
+                corner_number=specific_corner,
+                corner_metrics=_select_focus_corner(math_report, specific_corner),
                 gx_max=gx_max,
                 gy_max=gy_max,
                 max_points=max(20, min(int(max_points), 500)),
                 requested_channels=channels,
             )
         )
+    else:
+        # Target only the specific corner or top problem corner(s), never the whole lap
+        selected_corners: list[dict[str, Any]] = []
+        limit = max(1, min(int(max_corners), 3))
+        if specific_corner is not None:
+            focus = _select_focus_corner(math_report, specific_corner)
+            if focus is not None:
+                selected_corners = [focus]
+        else:
+            # Prefer corners with isolated technique flaws, ordered by time loss
+            by_num = {int(c["corner_number"]): c for c in corners if "corner_number" in c}
+            flawed_nums = [int(c["corner_number"]) for c in corners if c.get("technique_fault_isolated") and "corner_number" in c]
+            top_nums = [int(t["corner_number"]) for t in top_losses if "corner_number" in t]
+            for num in top_nums:
+                if num in by_num and (not flawed_nums or num in flawed_nums):
+                    selected_corners.append(by_num[num])
+                if len(selected_corners) >= limit:
+                    break
+            if not selected_corners:
+                focus = _select_focus_corner(math_report, None)
+                if focus is not None:
+                    selected_corners = [focus]
 
-    # Also include a full-lap trace when no single corner was isolated and multiple corners exist
-    if specific_corner is None and len(corners) > 1:
-        corners_traces.append(
-            extract_overlay_traces(
-                user_aligned=u_aligned,
-                ref_aligned=r_aligned,
-                start_m=None,
-                end_m=None,
-                corner_name="Full Lap Overview",
-                corner_number=None,
-                corner_metrics=None,
-                gx_max=gx_max,
-                gy_max=gy_max,
-                max_points=max(80, min(int(max_points) * 2, 400)),
-                requested_channels=channels,
+        for corner in selected_corners[:limit]:
+            corners_traces.append(
+                extract_overlay_traces(
+                    user_aligned=u_aligned,
+                    ref_aligned=r_aligned,
+                    start_m=float(corner["start_m"]),
+                    end_m=float(corner["end_m"]),
+                    corner_name=str(corner.get("corner_name", f"Corner {corner.get('corner_number', '?')}")),
+                    corner_number=int(corner["corner_number"]),
+                    corner_metrics=corner,
+                    gx_max=gx_max,
+                    gy_max=gy_max,
+                    max_points=max(20, min(int(max_points), 500)),
+                    requested_channels=channels,
+                )
             )
-        )
 
     primary_trace = corners_traces[0] if corners_traces else extract_overlay_traces(
         user_aligned=u_aligned,

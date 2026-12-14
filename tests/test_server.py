@@ -572,6 +572,82 @@ def test_get_telemetry_overlay_mcp_tool_and_analyze_last_session_traces(tmp_path
     assert "tailwindcss.min.js" in out_html.read_text(encoding="utf-8")
 
 
+def test_get_telemetry_overlay_targets_only_problem_section_never_whole_lap() -> None:
+    """Verify multi-corner laps graph ONLY the highlighted problem corner/section, never the whole lap."""
+    import numpy as np
+
+    s = np.linspace(0.0, 2600.0, 2601)
+    t = s / 45.0
+    speed = np.full_like(s, 55.0)
+    # Corner 1 around 295m (La Source), Corner 2 around 980m (Eau Rouge), Corner 3 around 2080m (Les Combes)
+    speed -= 25.0 * np.exp(-0.5 * np.square((s - 295.0) / 40.0))
+    speed -= 12.0 * np.exp(-0.5 * np.square((s - 980.0) / 50.0))
+    speed -= 20.0 * np.exp(-0.5 * np.square((s - 2080.0) / 45.0))
+
+    def make_spa_lap(slow_c3: bool = False) -> pd.DataFrame:
+        v = speed.copy()
+        b = np.zeros_like(s)
+        b[(s >= 190.0) & (s <= 295.0)] = 0.85
+        b[(s >= 1990.0) & (s <= 2080.0)] = 0.80
+        th = np.ones_like(s)
+        th[(s >= 190.0) & (s <= 310.0)] = 0.0
+        th[(s >= 1990.0) & (s <= 2100.0)] = 0.0
+        st = 25.0 * np.exp(-0.5 * np.square((s - 295.0) / 35.0)) + 20.0 * np.exp(-0.5 * np.square((s - 2080.0) / 35.0))
+        ay = 1.4 * np.exp(-0.5 * np.square((s - 295.0) / 40.0)) + 1.3 * np.exp(-0.5 * np.square((s - 2080.0) / 40.0))
+        ax = -1.2 * b + 0.35 * th
+        if slow_c3:
+            # Inject major coasting & speed loss specifically at Les Combes (2010..2080m)
+            v -= 6.0 * np.exp(-0.5 * np.square((s - 2080.0) / 50.0))
+            b[(s >= 2010.0) & (s <= 2080.0)] = 0.0
+            th[(s >= 2010.0) & (s <= 2080.0)] = 0.0
+        return pd.DataFrame(
+            {
+                "distance_m": s,
+                "time_s": t,
+                "speed": v,
+                "brake": b,
+                "throttle": th,
+                "steering_deg": st,
+                "lat_accel_g": ay,
+                "lon_accel_g": ax,
+            }
+        )
+
+    user_df = make_spa_lap(slow_c3=True)
+    ref_df = make_spa_lap(slow_c3=False)
+
+    mock_client = MagicMock(spec=Garage61Client)
+    mock_client.download_lap_csv.side_effect = [user_df, ref_df, user_df, ref_df]
+
+    with patch("mcp_server.server.Garage61Client", return_value=mock_client):
+        # Default call without specific_corner -> targets ONLY the single highlighted problem corner
+        res_auto = server.get_telemetry_overlay(
+            car="gt3",
+            track="spa",
+            user_lap_id="u_spa",
+            reference_lap_id="r_spa",
+        )
+        # Custom [start_m, end_m] section call -> targets ONLY that exact distance window
+        res_section = server.get_telemetry_overlay(
+            car="gt3",
+            track="spa",
+            start_m=1980.0,
+            end_m=2170.0,
+            user_lap_id="u_spa",
+            reference_lap_id="r_spa",
+        )
+
+    assert len(res_auto["corners_traces"]) == 1
+    assert res_auto["corners_traces"][0]["corner_name"] != "Full Lap Overview"
+    assert res_auto["corners_traces"][0]["end_m"] < 2600.0
+    assert "Les Combes" in res_auto["corners_traces"][0]["corner_name"]
+
+    assert len(res_section["corners_traces"]) == 1
+    assert res_section["corners_traces"][0]["start_m"] == 1980.0
+    assert res_section["corners_traces"][0]["end_m"] == 2170.0
+
+
+
 
 
 
