@@ -110,7 +110,7 @@ For every corner sector, the engine computes **15 deterministic physics checks &
 
 ---
 
-## 5. Registering the MCP Server in Claude Desktop & Cursor
+## 5. Registering the MCP Server in Antigravity, Claude Desktop & Cursor
 
 ### Exposed MCP Tools
 1. **`analyze_last_session(car: str = None, track: str = None, specific_corner: int = None)`**
@@ -126,6 +126,13 @@ For every corner sector, the engine computes **15 deterministic physics checks &
      - **Events & Laps**: `g61_find_events`, `g61_get_event`, `g61_find_laps`, `g61_get_lap`, `g61_get_lap_csv`, `g61_get_lap_ghost`
      - **Current User (`/me`)**: `g61_get_me`, `g61_get_accounts`, `g61_get_statistics`
      - **Teams & Statistics**: `g61_find_teams`, `g61_get_team`, `g61_get_team_statistics`
+
+### Google Antigravity Chat (`.agents/environment.json` & `~/.gemini/config/mcp_config.json`)
+
+This repository ships with `.agents/environment.json` (`bash .agents/scripts/setup-mcp-env.sh`) and `.agents/skills/iracing-engineer-mcp/SKILL.md`:
+- In **Antigravity Cloud / Projects**, every new session automatically creates `.venv`, warms the ChromaDB ONNX embedding cache, and registers `iracing-setup-engineer` in `~/.gemini/config/mcp_config.json`.
+- On **Antigravity Desktop / CLI**, run `bash .agents/scripts/setup-mcp-env.sh` once from the repository root to install dependencies and register the MCP server in `~/.gemini/config/mcp_config.json`.
+- Store `GARAGE61_API_KEY` securely via Antigravity's credential prompt (`allowed-hosts="garage61.net"`) or `.env`.
 
 ### Claude Desktop Configuration (`claude_desktop_config.json`)
 

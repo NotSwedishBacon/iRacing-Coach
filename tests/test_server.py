@@ -251,4 +251,29 @@ def test_garage61_scoped_openapi_endpoints_and_mcp_tools() -> None:
         assert not hasattr(client, method_name), f"{method_name} should be removed from Garage61Client"
 
 
+def test_antigravity_env_setup_files() -> None:
+    """Verify Antigravity `.agents/environment.json`, setup script, and skill manifest are valid."""
+    import json
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    env_json = repo_root / ".agents" / "environment.json"
+    setup_script = repo_root / ".agents" / "scripts" / "setup-mcp-env.sh"
+    skill_md = repo_root / ".agents" / "skills" / "iracing-engineer-mcp" / "SKILL.md"
+
+    assert env_json.is_file()
+    data = json.loads(env_json.read_text(encoding="utf-8"))
+    assert data.get("install") == "bash .agents/scripts/setup-mcp-env.sh"
+
+    assert setup_script.is_file()
+    script_text = setup_script.read_text(encoding="utf-8")
+    assert "mcp_config.json" in script_text
+    assert "iracing-setup-engineer" in script_text
+
+    assert skill_md.is_file()
+    skill_text = skill_md.read_text(encoding="utf-8")
+    assert skill_text.startswith("---\nname: iracing-engineer-mcp\n")
+
+
+
 
