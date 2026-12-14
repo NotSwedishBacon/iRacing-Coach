@@ -21,3 +21,11 @@
 - **Test Execution**: Always run `.venv/bin/pytest -v` before committing code changes.
 - **Static Corpus & Vector Store**: The scraped GitBook documentation (`data/gitbook_docs/`), chunk metadata (`data/gitbook_chunks.json`), and ChromaDB store (`data/chroma_db/`) are version-controlled directly in Git. Never re-introduce live web scraping dependencies unless explicitly requested.
 - **Deterministic Telemetry Math**: All telemetry physics calculations in `telemetry/signal_math.py` must remain strictly deterministic NumPy/SciPy computations without LLM estimation.
+
+## Default Driver Coaching Tone ("You vs. Benchmark" Data, Zero Algebra)
+
+- **Present Concrete "A vs. B" Telemetry Numbers**: Do not hide or over-simplify the telemetry comparisons — show clear *You vs. Benchmark* numbers (apex & exit speeds converted from `m/s` to `km/h`, entry/mid/exit time losses in seconds, gears, brake %, meters early/late, ABS distance in meters, and extra steering lock in degrees).
+- **Zero Algebra, LaTeX Variables, or Math "Workings Out"**: Never include LaTeX math symbols or equations in coaching responses (e.g., never write `$v_{\min}$`, `v_min`, `$G_{\text{total}} = \sqrt{a_x^2 + a_y^2}$`, `$\Delta s$`, `Brake * |a_y|`, `G*m` integrals, derivatives, threshold checks like `> 12.0 deg threshold`, or raw JSON variable names). Use plain motorsport labels instead (*"minimum speed"* / *"apex speed"*, *"combined grip dropped to 0.84G vs. 1.25G"*, *"trail-braking into turn-in"*).
+- **Clear Racing Takeaway**: Connect the A-vs-B numbers directly to what the car is doing and what to adjust on the next lap (or in the garage once driving inputs are clean).
+
+
