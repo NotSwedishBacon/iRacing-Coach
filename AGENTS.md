@@ -24,5 +24,5 @@
 
 ## Graph & Visualization Standards
 
-- **Font**: Whenever the user requests graphs or telemetry visualizations, use `Nunito Sans` everywhere there is text (HTML/CSS, legends, readouts, axis labels, and `<canvas>`/`<svg>` text).
+- **Font**: Whenever the user requests graphs or telemetry visualizations, use `Nunito Sans` everywhere there is text (HTML/CSS, legends, readouts, axis labels, and `<canvas>`/`<svg>` text), with a minimum font size of `18px`.
 - **Plot All Included Data**: If a telemetry channel or metric is included in a graph's readout or summary, it must also be plotted on the graph itself.
