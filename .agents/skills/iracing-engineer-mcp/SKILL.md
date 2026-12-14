@@ -49,3 +49,8 @@ in `~/.gemini/config/mcp_config.json` via `.agents/environment.json`.
     own line so Antigravity stores it as a proxy-swapped HTTP secret:
 
     `<credential-card kind="http_secret" label="Garage 61 API Key" allowed-hosts="garage61.net" env-var="GARAGE61_API_KEY" reason="Authenticate Garage 61 API v1 requests for telemetry and lap analysis in the iRacing Coach MCP server."></credential-card>`
+
+## Response Formatting
+
+*   **No Algebra or LaTeX Symbols**: Do not use algebraic notation, symbolic formulas, or LaTeX math delimiters/symbols (such as `$...$`, `$$...$$`, `\(...\)`, `\[...\]`, or rendered math expressions) in responses.
+*   Explain physics, vehicle dynamics, and telemetry deltas in plain text using clear prose and concrete numbers with standard units (e.g., `12.4 m/s`, `1.8 s`, `3.2 deg`).
