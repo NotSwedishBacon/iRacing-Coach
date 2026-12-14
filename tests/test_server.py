@@ -351,8 +351,302 @@ def test_a_vs_b_coaching_persona_and_no_algebra_translations() -> None:
     assert "Mid-corner +0.102s" in brief
     assert "Exit +0.129s" in brief
     assert "103.4 km/h vs. 109.9 km/h" in brief
+    assert "| Metric | Your Lap | Benchmark | Difference |" in brief
     assert "v_min" not in brief.lower()
     assert "g*m" not in brief.lower()
+
+
+def test_markdown_comparison_tables_and_lap_overview() -> None:
+    """Verify per-corner You-vs-Benchmark tables and multi-corner overview tables format cleanly with zero algebra."""
+    from mcp_server.persona_prompts import (
+        build_comparison_tables,
+        format_corner_comparison_table,
+        format_lap_overview_table,
+    )
+
+    corner_1 = {
+        "corner_number": 1,
+        "corner_name": "Turn 1",
+        "time_loss_total_s": 0.273,
+        "time_loss_entry_s": 0.042,
+        "time_loss_mid_s": 0.102,
+        "time_loss_exit_s": 0.129,
+        "time_loss_straight_s": 0.065,
+        "user_brake_onset_s_m": 53.0,
+        "ref_brake_onset_s_m": 60.0,
+        "brake_point_offset_m": -7.0,
+        "user_peak_brake_pct": 88.0,
+        "ref_peak_brake_pct": 92.0,
+        "user_brake_rise_time_s": 0.14,
+        "ref_brake_rise_time_s": 0.08,
+        "user_trail_off_gradient_pct_per_m": 18.5,
+        "ref_trail_off_gradient_pct_per_m": 2.1,
+        "trail_off_warning": True,
+        "user_trail_brake_overlap_gs_m": 4.8,
+        "ref_trail_brake_overlap_gs_m": 20.0,
+        "user_coasting_distance_m": 14.0,
+        "ref_coasting_distance_m": 2.0,
+        "user_min_g_sum_transition": 0.76,
+        "ref_min_g_sum_transition": 1.46,
+        "g_sum_sag": True,
+        "user_grip_utilization_pct": 74.0,
+        "ref_grip_utilization_pct": 91.0,
+        "user_v_min": 17.5,       # 63.0 km/h
+        "ref_v_min": 16.6389,     # 59.9 km/h
+        "user_apex_s_m": 134.0,
+        "ref_apex_s_m": 150.0,
+        "delta_s_apex_m": -16.0,
+        "user_v_exit": 25.25,     # 90.9 km/h
+        "ref_v_exit": 25.9722,    # 93.5 km/h
+        "user_full_throttle_s_m": 234.0,
+        "ref_full_throttle_s_m": 220.0,
+        "full_throttle_offset_m": 14.0,
+        "user_mean_abs_steering_deg": 41.9,
+        "ref_mean_abs_steering_deg": 30.0,
+        "steering_scrub_delta_deg": 11.9,
+        "user_throttle_hesitation_pct": 15.0,
+        "ref_throttle_hesitation_pct": 1.0,
+        "user_min_gear": 2,
+        "ref_min_gear": 3,
+    }
+    corner_2 = {
+        "corner_number": 2,
+        "corner_name": "Turn 2",
+        "time_loss_total_s": 0.050,
+        "time_loss_entry_s": 0.010,
+        "time_loss_mid_s": 0.020,
+        "time_loss_exit_s": 0.020,
+        "time_loss_straight_s": 0.010,
+        "user_v_min": 30.0,
+        "ref_v_min": 30.5,
+        "user_v_exit": 40.0,
+        "ref_v_exit": 40.5,
+    }
+
+    table_md = format_corner_comparison_table(corner_1)
+    assert "| Metric | Your Lap | Benchmark | Difference |" in table_md
+    assert "7m earlier" in table_md
+    assert "0.76G" in table_md and "1.46G" in table_md
+    assert "63.0 km/h" in table_md and "59.9 km/h" in table_md
+    assert "16m earlier" in table_md
+    assert "90.9 km/h" in table_md and "93.5 km/h" in table_md
+    assert "+11.9° more lock" in table_md
+    assert "15%" in table_md and "1%" in table_md
+    assert "2nd" in table_md and "3rd" in table_md
+    assert "g*m" not in table_md.lower()
+    assert "v_min" not in table_md.lower()
+
+    overview_md = format_lap_overview_table([corner_2, corner_1])
+    assert "| Corner | Entry | Mid-Corner | Exit | Next Straight | Total Delta |" in overview_md
+    # Turn 1 lost more time so it should be sorted above Turn 2
+    assert overview_md.index("**Turn 1**") < overview_md.index("**Turn 2**")
+
+    tables = build_comparison_tables({"corners": [corner_1, corner_2], "top_time_loss_corners": []})
+    assert tables["lap_overview_markdown"]
+    assert "Turn 1" in tables["corner_tables_markdown"]
+    assert "Turn 2" in tables["corner_tables_markdown"]
+
+
+def test_visualizer_extracts_all_20_overlay_graphs_and_renders_svg_and_html(tmp_path) -> None:
+    """Verify full-channel trace extraction (all 20 graph types), SVG rendering, and interactive HTML dashboard."""
+    import numpy as np
+
+    from telemetry.signal_math import align_laps_spatially
+    from telemetry.visualizer import (
+        GRAPH_CATALOG,
+        extract_overlay_traces,
+        render_multi_panel_svg,
+        render_telemetry_dashboard_html,
+    )
+
+    ref = make_reference_corner_lap()
+    user = make_reference_corner_lap()
+    s = ref["distance_m"]
+
+    # Add ALL optional channels (gear, rpm, abs_active, yaw_rate, clutch, GPS Lat/Lon)
+    for lap, offset in ((ref, 0.0), (user, 0.00003)):
+        lap["gear"] = np.where(s < 80, 4.0, np.where(s < 190, 2.0, 3.0))
+        lap["rpm"] = 5500.0 + 1800.0 * np.sin(s / 80.0)
+        lap["abs_active"] = ((s >= 65.0) & (s <= 95.0)).astype(float)
+        lap["yaw_rate_rad_s"] = 0.4 * np.exp(-0.5 * np.square((s - 145.0) / 35.0))
+        lap["clutch"] = np.where((s >= 75.0) & (s <= 82.0), 0.5, 0.0)
+        lap["gps_lat"] = 50.437 + (s / 111320.0) * 0.8 + offset
+        lap["gps_lon"] = 5.971 + (np.sin(s / 120.0) * 40.0) / (111320.0 * np.cos(np.radians(50.437)))
+
+    # Modify user speed/brake slightly to create realistic delta
+    user["speed"] = user["speed"] - 1.5 * np.exp(-0.5 * np.square((s - 150.0) / 40.0))
+
+    u_aligned, r_aligned = align_laps_spatially(user, ref, step_m=1.0)
+    traces = extract_overlay_traces(
+        user_aligned=u_aligned,
+        ref_aligned=r_aligned,
+        start_m=0.0,
+        end_m=300.0,
+        corner_name="Turn 1",
+        corner_number=1,
+        max_points=100,
+    )
+
+    avail_keys = {g["key"] for g in traces["available_graphs"]}
+    expected_all_keys = {g["key"] for g in GRAPH_CATALOG}
+    assert avail_keys == expected_all_keys
+    assert traces["sample_count"] == 100
+    assert len(traces["distance_m"]) == 100
+    assert len(traces["series"]["time_delta_s"]) == 100
+    assert len(traces["series"]["user_line_x_m"]) == 100
+    assert "user_abs_ranges_m" in traces["zones"]
+
+    svg = render_multi_panel_svg(traces)
+    assert svg.startswith("<svg")
+    assert "Turn 1 — Your Lap vs. Benchmark" in svg
+    assert "Friction Circle (G-G Diagram)" in svg
+    assert svg.endswith("</svg>")
+
+    html_doc = render_telemetry_dashboard_html(
+        {
+            "car": "Porsche 992 GT3 R",
+            "track": "Spa",
+            "user_lap_id": "lap_u",
+            "reference_lap_id": "lap_r",
+            "corners_traces": [traces],
+        }
+    )
+    assert "<!DOCTYPE html>" in html_doc
+    assert "tailwindcss.min.js" in html_doc
+    assert "Friction Circle (G-G Diagram)" in html_doc
+    assert "2D Racing Line Overlay (GPS)" in html_doc
+    assert "themechange" in html_doc
+
+
+def test_get_telemetry_overlay_mcp_tool_and_analyze_last_session_traces(tmp_path) -> None:
+    """Verify `analyze_last_session` returns tables + traces and `get_telemetry_overlay` works end-to-end."""
+    ref_dict = make_reference_corner_lap()
+    user_dict = make_reference_corner_lap()
+    user_dict["speed"] = user_dict["speed"] - 1.0
+
+    mock_client = MagicMock(spec=Garage61Client)
+    mock_client.get_my_latest_lap.return_value = {
+        "id": "lap_u_overlay",
+        "car_slug": "porsche-992-gt3-r",
+        "track_slug": "unmapped-test-track",
+    }
+    mock_client.get_fastest_comparison_lap.return_value = {"id": "lap_r_overlay"}
+    mock_client.download_lap_csv.side_effect = [
+        pd.DataFrame(user_dict),
+        pd.DataFrame(ref_dict),
+        pd.DataFrame(user_dict),
+        pd.DataFrame(ref_dict),
+    ]
+
+    out_html = tmp_path / "overlay.html"
+    with patch("mcp_server.server.Garage61Client", return_value=mock_client):
+        session_res = analyze_last_session(
+            car="porsche-992-gt3-r",
+            track="unmapped-test-track",
+            specific_corner=1,
+        )
+        overlay_res = server.get_telemetry_overlay(
+            car="porsche-992-gt3-r",
+            track="unmapped-test-track",
+            specific_corner=1,
+            user_lap_id="lap_u_overlay",
+            reference_lap_id="lap_r_overlay",
+            include_svg=True,
+            include_html=True,
+            output_html_path=str(out_html),
+        )
+
+    assert "comparison_tables" in session_res
+    assert session_res["focus_corner_traces"] is not None
+    assert "brake" in session_res["available_graph_channels"]
+    assert "steering" in session_res["available_graph_channels"]
+    assert "friction_circle" in session_res["available_graph_channels"]
+    assert "| Metric | Your Lap | Benchmark | Difference |" in session_res["coaching_diagnostics"]
+
+    assert overlay_res["user_lap_id"] == "lap_u_overlay"
+    assert overlay_res["reference_lap_id"] == "lap_r_overlay"
+    assert len(overlay_res["corners_traces"]) == 1
+    assert overlay_res["svg_markup"].startswith("<svg")
+    assert "<!DOCTYPE html>" in overlay_res["dashboard_html"]
+    assert out_html.is_file()
+    assert "tailwindcss.min.js" in out_html.read_text(encoding="utf-8")
+
+
+def test_get_telemetry_overlay_targets_only_problem_section_never_whole_lap() -> None:
+    """Verify multi-corner laps graph ONLY the highlighted problem corner/section, never the whole lap."""
+    import numpy as np
+
+    s = np.linspace(0.0, 2600.0, 2601)
+    t = s / 45.0
+    speed = np.full_like(s, 55.0)
+    # Corner 1 around 295m (La Source), Corner 2 around 980m (Eau Rouge), Corner 3 around 2080m (Les Combes)
+    speed -= 25.0 * np.exp(-0.5 * np.square((s - 295.0) / 40.0))
+    speed -= 12.0 * np.exp(-0.5 * np.square((s - 980.0) / 50.0))
+    speed -= 20.0 * np.exp(-0.5 * np.square((s - 2080.0) / 45.0))
+
+    def make_spa_lap(slow_c3: bool = False) -> pd.DataFrame:
+        v = speed.copy()
+        b = np.zeros_like(s)
+        b[(s >= 190.0) & (s <= 295.0)] = 0.85
+        b[(s >= 1990.0) & (s <= 2080.0)] = 0.80
+        th = np.ones_like(s)
+        th[(s >= 190.0) & (s <= 310.0)] = 0.0
+        th[(s >= 1990.0) & (s <= 2100.0)] = 0.0
+        st = 25.0 * np.exp(-0.5 * np.square((s - 295.0) / 35.0)) + 20.0 * np.exp(-0.5 * np.square((s - 2080.0) / 35.0))
+        ay = 1.4 * np.exp(-0.5 * np.square((s - 295.0) / 40.0)) + 1.3 * np.exp(-0.5 * np.square((s - 2080.0) / 40.0))
+        ax = -1.2 * b + 0.35 * th
+        if slow_c3:
+            # Inject major coasting & speed loss specifically at Les Combes (2010..2080m)
+            v -= 6.0 * np.exp(-0.5 * np.square((s - 2080.0) / 50.0))
+            b[(s >= 2010.0) & (s <= 2080.0)] = 0.0
+            th[(s >= 2010.0) & (s <= 2080.0)] = 0.0
+        return pd.DataFrame(
+            {
+                "distance_m": s,
+                "time_s": t,
+                "speed": v,
+                "brake": b,
+                "throttle": th,
+                "steering_deg": st,
+                "lat_accel_g": ay,
+                "lon_accel_g": ax,
+            }
+        )
+
+    user_df = make_spa_lap(slow_c3=True)
+    ref_df = make_spa_lap(slow_c3=False)
+
+    mock_client = MagicMock(spec=Garage61Client)
+    mock_client.download_lap_csv.side_effect = [user_df, ref_df, user_df, ref_df]
+
+    with patch("mcp_server.server.Garage61Client", return_value=mock_client):
+        # Default call without specific_corner -> targets ONLY the single highlighted problem corner
+        res_auto = server.get_telemetry_overlay(
+            car="gt3",
+            track="spa",
+            user_lap_id="u_spa",
+            reference_lap_id="r_spa",
+        )
+        # Custom [start_m, end_m] section call -> targets ONLY that exact distance window
+        res_section = server.get_telemetry_overlay(
+            car="gt3",
+            track="spa",
+            start_m=1980.0,
+            end_m=2170.0,
+            user_lap_id="u_spa",
+            reference_lap_id="r_spa",
+        )
+
+    assert len(res_auto["corners_traces"]) == 1
+    assert res_auto["corners_traces"][0]["corner_name"] != "Full Lap Overview"
+    assert res_auto["corners_traces"][0]["end_m"] < 2600.0
+    assert "Les Combes" in res_auto["corners_traces"][0]["corner_name"]
+
+    assert len(res_section["corners_traces"]) == 1
+    assert res_section["corners_traces"][0]["start_m"] == 1980.0
+    assert res_section["corners_traces"][0]["end_m"] == 2170.0
+
+
 
 
 
