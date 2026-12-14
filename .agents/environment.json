@@ -1,0 +1,3 @@
+{
+  "install": "bash .agents/scripts/setup-mcp-env.sh"
+}
