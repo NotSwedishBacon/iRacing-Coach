@@ -25,19 +25,54 @@ in `~/.gemini/config/mcp_config.json` via `.agents/environment.json`.
             style) citing exact telemetry deltas from the payload.
         *   Only when `allow_setup_adjustments` is `true` should you recommend
             mechanical or aerodynamic setup changes from `setup_recommendations`.
-2.  **`query_setup_guide(corner_phase, symptom, component=None)`**:
+2.  **`analyze_stint_braking(car=None, track=None, baseline_track=None, max_stint_laps=5, max_baseline_laps=5)`**:
+    *   Pulls all complete laps from the driver's latest stint (`GET /events` +
+        `GET /events/{id}`), compares the fastest lap against the fastest
+        telemetry-accessible reference lap, and runs cross-session brake-pedal
+        profiling (peak brake %, 10 m post-peak drop / spike-and-drop %, release
+        linearity, trail-off gradient, mid-release re-applications, resting WOT
+        brake drag, and ABS % of braking time) against the user's most recent
+        prior stint in the same car and the reference lap.
+    *   Enforces the same Driver-First Decision Gate.
+3.  **`query_setup_guide(corner_phase, symptom, component=None)`**:
     *   Offline ChromaDB vector RAG lookup over the *Learn Car Setup for
         iRacing* corpus (`corner_phase`: `entry` | `mid` | `exit` | `general`;
         `symptom`: `understeer` | `oversteer` | `tire_wear` | `bottoming` |
         `general`; optional `component`: `arb` | `springs` | `dampers_low` |
         `dampers_fast` | `diff` | `camber_toe` | `brake_bias` | `aero_rake`).
-3.  **Garage 61 OpenAPI v1 Read Tools (`g61_*`)**:
+4.  **Garage 61 OpenAPI v1 Read Tools (`g61_*`)**:
     *   Catalog: `g61_find_car_groups`, `g61_find_cars`, `g61_find_tracks`,
         `g61_find_platforms`
     *   Events & Laps: `g61_find_events`, `g61_get_event`, `g61_find_laps`,
         `g61_get_lap`, `g61_get_lap_csv`, `g61_get_lap_ghost`
     *   User & Teams: `g61_get_me`, `g61_get_accounts`, `g61_get_statistics`,
         `g61_find_teams`, `g61_get_team`, `g61_get_team_statistics`
+
+## Live Garage 61 API & Telemetry CSV Notes
+
+*   **User Identifiers**: `GET /events` requires the user's `slug` from `GET /me`
+    (passing `user=me` returns HTTP 404 unless auto-resolved by `Garage61Client`).
+    Conversely, `GET /laps` accepts `drivers=me` and rejects user slugs (HTTP 400).
+*   **Car & Track Filtering**: `GET /laps` requires integer `cars` and `tracks`
+    IDs (resolved from `GET /cars` and `GET /tracks`) and requires `tracks` to be
+    specified. Pass `group=none` to retrieve all laps rather than only the single
+    fastest lap per driver, or call `GET /events/{id}` to pull an entire stint
+    (including outlaps and off-tracks) in one request.
+*   **Telemetry Access & Rate Limits**: Do not pass `seeTelemetry=true` on Free
+    accounts (returns HTTP 403); omit it and filter `canViewTelemetry == true`
+    locally on the returned laps. `Garage61Client` automatically retries HTTP 429
+    with backoff and caches `/cars`, `/tracks`, `/me`, and downloaded lap CSVs
+    under `.cache/g61/`.
+*   **CSV Normalization**: Live Garage 61 CSVs export `LapDistPct` (`0..1`) rather
+    than `LapDist`, and boolean `ABSActive` (`True`/`False`). `normalize_telemetry_columns`
+    automatically strips start/finish wraparound rows, derives `distance_m` from
+    `LapDistPct` and integrated speed, and casts `abs_active` to float.
+*   **Track Corner Data (`data/track_data`)**: `data/track_data` symlinks to
+    `vendor/lovely-track-data/data/iracing` (git submodule of
+    `Lovely-Sim-Racing/lovely-track-data`, CC BY-NC-SA 4.0). `get_track_corners()`
+    loads turn maps (`LapDistPct` -> meters) from `data/track_data/` first, then
+    falls back to curated `PREMAPPED_TRACKS` (including Watkins Glen `Boot` vs.
+    `Classic Boot`), and finally to lateral-G auto-segmentation.
 
 ## Authentication (`GARAGE61_API_KEY`)
 

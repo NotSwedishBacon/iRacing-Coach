@@ -6,10 +6,19 @@
    - Do not commit or push directly to `main` during iterative development.
    - If currently on `main`, create and switch to a descriptive working branch (e.g., `feat/<topic>`, `fix/<topic>`, or `chore/<topic>`) before committing.
 
-2. **Commit & Push After Every Interaction**:
-   - At the end of **every** interaction that modifies code, documentation, data, or configuration, stage all relevant changes, run the test suite (`.venv/bin/pytest`) to verify everything is green, commit with a clear conventional commit message, and push the branch to `origin`:
+2. **Sync `lovely-track-data` Submodule Before Every Commit**:
+   - Before staging and committing changes, always check for upstream updates to the `Lovely-Sim-Racing/lovely-track-data` submodule (`vendor/lovely-track-data`, symlinked at `data/track_data`):
+     ```bash
+     git submodule update --remote vendor/lovely-track-data
+     ```
+   - Include any resulting submodule pointer update in the commit (and re-run `.venv/bin/pytest -v` after updating to verify track corner loading stays green).
+
+3. **Commit & Push After Every Interaction**:
+   - At the end of **every** interaction that modifies code, documentation, data, or configuration, check for submodule updates, stage all relevant changes, run the test suite (`.venv/bin/pytest -v`) to verify everything is green, commit with a clear conventional commit message, and push the branch to `origin`:
      ```bash
      git checkout -b <branch-name>   # if not already on a non-main working branch
+     git submodule update --remote vendor/lovely-track-data
+     .venv/bin/pytest -v
      git add -A
      git commit -m "<type>: <concise summary of interaction changes>"
      git push -u origin <branch-name>

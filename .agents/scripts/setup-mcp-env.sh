@@ -11,6 +11,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
+# 0. Initialize git submodules (e.g. vendor/lovely-track-data for data/track_data symlink)
+if [[ -f ".gitmodules" ]] && command -v git >/dev/null 2>&1; then
+  git submodule update --init --recursive || true
+fi
+
 # 1. Ensure non-interactive bash shells source PATH updates cleanly
 if [[ -f "${HOME}/.bashrc" ]]; then
   sed -i '/case \$- in/,/esac/d' "${HOME}/.bashrc" 2>/dev/null || true

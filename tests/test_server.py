@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 
 from mcp_server import server
-from mcp_server.server import analyze_last_session, mcp, query_setup_guide
+from mcp_server.server import analyze_last_session, analyze_stint_braking, mcp, query_setup_guide
 from rag.vector_store import query_setup_advice
 from scraper.ingest_rag import VALID_COMPONENTS, VALID_PHASES, VALID_SYMPTOMS, load_and_chunk_directory
 from telemetry.g61_client import Garage61Client
@@ -111,39 +111,195 @@ def test_analyze_last_session_unlocks_setup_when_driving_is_clean() -> None:
 
 
 def test_garage61_client_endpoints_and_fallback() -> None:
-    """Verify Garage61Client calls `/me/laps`, falls back from team laps to public laps, and parses CSV."""
+    """Verify Garage61Client resolves IDs via OpenAPI v1, falls back from 403 team laps to public, and parses LapDistPct CSV."""
+    import requests
+
     mock_session = MagicMock()
 
-    # 1. /me/laps response
-    resp_me = MagicMock()
-    resp_me.json.return_value = {"items": [{"id": "my_lap_1", "car": "gt3", "track": "spa"}]}
+    def _resp(payload=None, text="", status_code=200, raise_http=False):
+        r = MagicMock()
+        r.status_code = status_code
+        r.ok = 200 <= status_code < 300
+        r.text = text
+        r.headers = {}
+        r.json.return_value = payload if payload is not None else {}
+        if raise_http:
+            r.raise_for_status.side_effect = requests.HTTPError(f"{status_code} Error")
+        return r
 
-    # 2. /laps?team=... empty response -> triggers fallback to public clean lap
-    resp_team = MagicMock()
-    resp_team.ok = True
-    resp_team.json.return_value = {"items": []}
+    # Sequence for get_my_latest_lap(car_slug="lambo", track_slug="watkins glen classic boot"):
+    # 1. GET /me -> slug
+    r_me = _resp({"id": "u1", "slug": "matt-bacon"})
+    # 2. GET /cars -> Lambo id=205
+    r_cars = _resp({"items": [{"id": 205, "name": "Lamborghini Temerario GT3"}]})
+    # 3. GET /tracks -> WG Classic Boot id=329
+    r_tracks = _resp({"items": [{"id": 329, "name": "Watkins Glen International", "variant": "Classic Boot"}]})
+    # 4. GET /events?user=matt-bacon&car=205&track=329 -> event summary
+    r_events = _resp({"items": [{"id": "ev_1", "lapCount": 2, "car": {"id": 205}, "track": {"id": 329}}]})
+    # 5. GET /events/ev_1 -> full stint laps
+    r_ev_detail = _resp(
+        {
+            "id": "ev_1",
+            "car": {"id": 205, "name": "Lamborghini Temerario GT3"},
+            "track": {"id": 329, "name": "Watkins Glen International", "variant": "Classic Boot"},
+            "laps": [
+                {"id": "outlap", "lapTime": 116.0, "pitOut": True, "incomplete": False, "clean": True},
+                {"id": "my_lap_1", "lapTime": 101.4, "pitOut": False, "incomplete": False, "clean": True},
+            ],
+        }
+    )
+    # Sequence for get_fastest_comparison_lap(car_slug=205, track_slug=329, team_id="team_42"):
+    # 6. GET /laps?cars=205&tracks=329&teams=team_42 -> 403 Forbidden (triggers public fallback)
+    r_team_403 = _resp(status_code=403, raise_http=True)
+    # 7. GET /laps?cars=205&tracks=329 -> public laps (first has canViewTelemetry=False, second is accessible)
+    r_pub = _resp(
+        {
+            "items": [
+                {"id": "private_fast", "lapTime": 99.1, "canViewTelemetry": False},
+                {"id": "pub_lap_fast", "lapTime": 99.8, "canViewTelemetry": True},
+            ]
+        }
+    )
+    # 8. GET /laps/pub_lap_fast/csv -> LapDistPct + bool ABSActive
+    r_csv = _resp(
+        text="LapDistPct,Speed,Brake,Throttle,SteeringWheelAngle,LatAccel,LongAccel,ABSActive\n"
+        "0.0,50,0,100,0,0,0,False\n"
+        "0.5,52,80,0,0.1,4.9,-12.0,True\n"
+        "1.0,55,0,100,0,0,2.0,False\n"
+    )
 
-    # 3. /laps?clean=true public response
-    resp_pub = MagicMock()
-    resp_pub.json.return_value = {"items": [{"id": "pub_lap_fast", "lap_time": 136.4}]}
-
-    # 4. /laps/{id}/csv response
-    resp_csv = MagicMock()
-    resp_csv.text = "LapDist,Speed,Brake,Throttle,SteeringWheelAngle,LatAccel,LongAccel\n0,50,0,100,0,0,0\n10,52,0,100,0.1,4.9,1.0\n"
-
-    mock_session.get.side_effect = [resp_me, resp_team, resp_pub, resp_csv]
+    mock_session.get.side_effect = [r_me, r_cars, r_tracks, r_events, r_ev_detail, r_team_403, r_pub, r_csv]
 
     client = Garage61Client(api_key="test_token_123", session=mock_session)
-    my_lap = client.get_my_latest_lap(car_slug="gt3", track_slug="spa")
+    my_lap = client.get_my_latest_lap(car_slug="lambo", track_slug="watkins glen classic boot")
     assert my_lap["id"] == "my_lap_1"
+    assert my_lap["track_slug"] == "watkins-glen-classic-boot"
 
-    comp_lap = client.get_fastest_comparison_lap(car_slug="gt3", track_slug="spa", team_id="team_42")
+    comp_lap = client.get_fastest_comparison_lap(car_slug=205, track_slug=329, team_id="team_42")
     assert comp_lap["id"] == "pub_lap_fast"
+    # Verify seeTelemetry was NOT sent in the public fallback params
+    pub_call_params = mock_session.get.call_args_list[6].kwargs.get("params", {})
+    assert "seeTelemetry" not in pub_call_params
 
     df = client.download_lap_csv("pub_lap_fast")
     assert "distance_m" in df.columns
     assert "steering_deg" in df.columns
     assert df["throttle"].max() <= 1.0
+    assert df["abs_active"].sum() == 1.0
+
+
+def test_garage61_429_retry_and_local_cache(tmp_path) -> None:
+    """Verify HTTP 429 retry/backoff, `find_events(user='me')` slug resolution, and local disk caching."""
+    mock_session = MagicMock()
+
+    r_429 = MagicMock()
+    r_429.status_code = 429
+    r_429.headers = {"Retry-After": "0"}
+
+    r_me = MagicMock()
+    r_me.status_code = 200
+    r_me.headers = {}
+    r_me.json.return_value = {"id": "u1", "slug": "matt-bacon"}
+
+    r_events = MagicMock()
+    r_events.status_code = 200
+    r_events.headers = {}
+    r_events.json.return_value = {"items": [{"id": "ev_cached"}]}
+
+    r_csv = MagicMock()
+    r_csv.status_code = 200
+    r_csv.headers = {}
+    r_csv.text = "LapDist,Speed,Brake,Throttle\n0,50,0,1\n10,50,0,1\n"
+
+    # First call hits 429, second succeeds for /me, third for /events, fourth for /laps/lap_x/csv
+    mock_session.get.side_effect = [r_429, r_me, r_events, r_csv]
+
+    client1 = Garage61Client(
+        api_key="test_key",
+        session=mock_session,
+        cache_dir=tmp_path,
+        use_cache=True,
+        retry_backoff_s=0.0,
+    )
+    events = client1.find_events(user="me", limit=5)
+    assert events == {"items": [{"id": "ev_cached"}]}
+    # Confirm /events received resolved slug "matt-bacon", not "me"
+    events_call_params = mock_session.get.call_args_list[2].kwargs.get("params", {})
+    assert events_call_params["user"] == "matt-bacon"
+
+    csv_text = client1.get_lap_csv("lap_x")
+    assert "LapDist" in csv_text
+    assert mock_session.get.call_count == 4
+
+    # New client pointing at same cache_dir should serve /me and lap_x CSV from disk with 0 HTTP calls
+    mock_session2 = MagicMock()
+    client2 = Garage61Client(
+        api_key="test_key",
+        session=mock_session2,
+        cache_dir=tmp_path,
+        use_cache=True,
+    )
+    assert client2.get_me()["slug"] == "matt-bacon"
+    assert "LapDist" in client2.get_lap_csv("lap_x")
+    assert mock_session2.get.call_count == 0
+
+
+def test_analyze_stint_braking_tool() -> None:
+    """Verify `analyze_stint_braking` compares a full stint against prior baseline + reference and holds setup."""
+    ref_dict = make_reference_corner_lap()
+    ref_dict["abs_active"] = pd.Series([0.0] * len(ref_dict["distance_m"])).to_numpy()
+
+    user_dict = make_reference_corner_lap()
+    s = user_dict["distance_m"]
+    user_dict["brake"] = user_dict["brake"] * 0.0
+    user_dict["brake"][(s >= 60.0) & (s < 62.0)] = 0.95
+    user_dict["brake"][(s >= 62.0) & (s <= 72.0)] = 0.65
+    user_dict["brake"][(s > 72.0) & (s <= 150.0)] = 0.25
+    user_dict["abs_active"] = ((s >= 62.0) & (s <= 90.0)).astype(float)
+
+    mock_client = MagicMock(spec=Garage61Client)
+    mock_client.get_my_slug.return_value = "matt-bacon"
+    mock_client.get_my_latest_stint.side_effect = [
+        # Current stint
+        {
+            "event_id": "ev_now",
+            "car_id": 205,
+            "car_name": "Lamborghini Temerario GT3",
+            "track_id": 329,
+            "track_name": "Watkins Glen International",
+            "track_slug": "unmapped-test-track",
+            "complete_laps": [{"id": "lap_now_1", "lapTime": 101.4}],
+            "best_lap": {"id": "lap_now_1", "lapTime": 101.4},
+        },
+        # Baseline stint
+        {
+            "event_id": "ev_prev",
+            "car_id": 205,
+            "car_name": "Lamborghini Temerario GT3",
+            "track_id": 444,
+            "track_name": "Circuit de Spa-Francorchamps",
+            "track_slug": "spa",
+            "complete_laps": [{"id": "lap_prev_1", "lapTime": 137.7}],
+            "best_lap": {"id": "lap_prev_1", "lapTime": 137.7},
+        },
+    ]
+    mock_client.get_fastest_comparison_lap.return_value = {"id": "lap_ref_1"}
+    mock_client.download_lap_csv.side_effect = [
+        pd.DataFrame(ref_dict),
+        pd.DataFrame(user_dict),
+        pd.DataFrame(ref_dict),
+    ]
+
+    with patch("mcp_server.server.Garage61Client", return_value=mock_client):
+        result = analyze_stint_braking(car="lambo", track="watkins glen classic boot")
+
+    assert result["event_id"] == "ev_now"
+    assert result["baseline_event_id"] == "ev_prev"
+    assert result["technique_fault_isolated"] is True
+    assert result["allow_setup_adjustments"] is False
+    assert result["brake_comparison"]["after_summary"]["zone_count"] >= 1
+    assert result["brake_comparison"]["before_summary"]["zone_count"] >= 1
+    assert result["brake_comparison"]["deltas_vs_before"]["lap_abs_pct_delta"] > 0.0
 
 
 def test_fastmcp_server_name() -> None:
