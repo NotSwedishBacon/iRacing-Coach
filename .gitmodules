@@ -1,0 +1,3 @@
+[submodule "vendor/lovely-track-data"]
+	path = vendor/lovely-track-data
+	url = https://github.com/Lovely-Sim-Racing/lovely-track-data.git

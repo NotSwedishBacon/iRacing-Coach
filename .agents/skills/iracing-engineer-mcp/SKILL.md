@@ -67,9 +67,12 @@ in `~/.gemini/config/mcp_config.json` via `.agents/environment.json`.
     than `LapDist`, and boolean `ABSActive` (`True`/`False`). `normalize_telemetry_columns`
     automatically strips start/finish wraparound rows, derives `distance_m` from
     `LapDistPct` and integrated speed, and casts `abs_active` to float.
-*   **Track Variants**: Distinguish layout variants such as Watkins Glen `Boot`
-    (`watkins-glen`) vs. `Classic Boot` (`watkins-glen-classic-boot`, no Inner Loop)
-    using `resolve_track_slug()`.
+*   **Track Corner Data (`data/track_data`)**: `data/track_data` symlinks to
+    `vendor/lovely-track-data/data/iracing` (git submodule of
+    `Lovely-Sim-Racing/lovely-track-data`, CC BY-NC-SA 4.0). `get_track_corners()`
+    loads turn maps (`LapDistPct` -> meters) from `data/track_data/` first, then
+    falls back to curated `PREMAPPED_TRACKS` (including Watkins Glen `Boot` vs.
+    `Classic Boot`), and finally to lateral-G auto-segmentation.
 
 ## Authentication (`GARAGE61_API_KEY`)
 

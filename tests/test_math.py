@@ -12,7 +12,13 @@ from telemetry.signal_math import (
     compare_brake_sessions,
     extract_brake_profile,
 )
-from telemetry.track_sectors import CornerSegment, auto_segment_corners, get_track_corners
+from telemetry.track_sectors import (
+    CornerSegment,
+    auto_segment_corners,
+    get_lovely_track_corners,
+    get_lovely_track_length_m,
+    get_track_corners,
+)
 
 
 def make_reference_corner_lap(num_points: int = 301) -> dict[str, np.ndarray]:
@@ -414,4 +420,40 @@ def test_extract_and_compare_brake_sessions() -> None:
     assert comp["deltas_vs_before"]["drop_10m_median_delta_pct"] > 15.0
     assert comp["deltas_vs_before"]["lap_abs_pct_delta"] > 10.0
     assert comp["after_summary"]["wot_brake_drag_pct_mean"] == 0.0
+
+
+def test_lovely_track_data_symlink_and_corner_loader() -> None:
+    """Verify `data/track_data` symlink resolves and loads Lovely Track Data corners + fallbacks."""
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    symlink_path = repo_root / "data" / "track_data"
+    assert symlink_path.is_symlink()
+    assert symlink_path.is_dir()
+
+    # 1. Start/end LapDistPct track with turns (Spa 2024 & Imola GP)
+    spa_corners = get_lovely_track_corners("spa")
+    assert len(spa_corners) == 15
+    assert spa_corners[0].name == "La Source"
+    # Entry lead margin should expand backward without overlapping prior corner end_m
+    for prev, curr in zip(spa_corners, spa_corners[1:]):
+        assert curr.start_m >= prev.end_m
+
+    imola_corners = get_track_corners("imola")
+    assert len(imola_corners) >= 10
+    assert any("Tamburello" in c.name for c in imola_corners)
+
+    # 2. Marker-only turns track without JSON `length` (Daytona Road -> derives length from distance_m)
+    daytona_corners = get_track_corners("daytona", distance_m=np.linspace(0.0, 5729.0, 573))
+    assert len(daytona_corners) == 12
+    assert all(c.end_m > c.start_m for c in daytona_corners)
+    for prev, curr in zip(daytona_corners, daytona_corners[1:]):
+        assert curr.start_m >= prev.end_m
+
+    # 3. Track in Lovely with length metadata but no turns -> length works, corners fall back to premapped
+    wg_len = get_lovely_track_length_m("watkins-glen-classic-boot")
+    assert wg_len == 5430.0
+    wg_corners = get_track_corners("watkins-glen-classic-boot")
+    assert len(wg_corners) == 9
+    assert "Turn 1" in wg_corners[0].name
 
