@@ -25,8 +25,8 @@ except ImportError:
 
 from mcp_server.persona_prompts import RACE_ENGINEER_SYSTEM_PROMPT, format_coaching_brief
 from rag.vector_store import query_setup_advice
-from telemetry.g61_client import Garage61Client
-from telemetry.signal_math import analyze_telemetry
+from telemetry.g61_client import Garage61Client, Garage61Error, resolve_track_slug
+from telemetry.signal_math import analyze_telemetry, compare_brake_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -81,17 +81,27 @@ def analyze_last_session(
 
     user_lap_meta = g61.get_my_latest_lap(car_slug=car, track_slug=track)
     resolved_car = car or user_lap_meta.get("car_slug") or user_lap_meta.get("car") or "gt3"
-    resolved_track = track or user_lap_meta.get("track_slug") or user_lap_meta.get("track") or "spa"
+    raw_track = user_lap_meta.get("track_slug") or user_lap_meta.get("track") or track or "spa"
     team_id = user_lap_meta.get("team_id") or user_lap_meta.get("team")
 
+    car_lookup: str | int
     if isinstance(resolved_car, dict):
-        resolved_car = resolved_car.get("slug") or resolved_car.get("id") or "gt3"
-    if isinstance(resolved_track, dict):
-        resolved_track = resolved_track.get("slug") or resolved_track.get("id") or "spa"
+        car_lookup = resolved_car.get("id") or resolved_car.get("slug") or resolved_car.get("name") or "gt3"
+        resolved_car = resolved_car.get("slug") or resolved_car.get("name") or str(car_lookup)
+    else:
+        car_lookup = user_lap_meta.get("car_id") or resolved_car
+
+    track_lookup: str | int
+    if isinstance(raw_track, dict):
+        track_lookup = raw_track.get("id") or resolve_track_slug(raw_track)
+        resolved_track = resolve_track_slug(raw_track)
+    else:
+        resolved_track = resolve_track_slug(str(raw_track))
+        track_lookup = user_lap_meta.get("track_id") or resolved_track
 
     ref_lap_meta = g61.get_fastest_comparison_lap(
-        car_slug=str(resolved_car),
-        track_slug=str(resolved_track),
+        car_slug=car_lookup,
+        track_slug=track_lookup,
         team_id=str(team_id) if team_id else None,
     )
 
@@ -149,6 +159,134 @@ def target_Phase_label(phase: str) -> str:
     if phase in ("entry", "exit"):
         return f"corner {phase}"
     return phase
+
+
+@mcp.tool()
+def analyze_stint_braking(
+    car: str | None = None,
+    track: str | None = None,
+    baseline_track: str | None = None,
+    max_stint_laps: int = 5,
+    max_baseline_laps: int = 5,
+) -> dict[str, Any]:
+    """Analyze brake traces across all complete laps of the latest stint vs. prior baseline and reference.
+
+    Designed for evaluating brake pedal adjustments, load-cell stiffness changes, and braking consistency:
+    - Fetches the full latest stint via `GET /events` + `GET /events/{id}`.
+    - Compares the stint's fastest lap against the fastest accessible reference lap using `analyze_telemetry`.
+    - Aggregates deterministic brake-pedal metrics (peak brake %, 10m spike-and-drop %, release linearity,
+      trail-off gradient, mid-release re-applications, resting WOT brake drag, and ABS % of braking time)
+      across the current stint, the user's most recent prior stint in the same car, and the reference lap.
+    - Enforces the strict Driver-First Decision Gate (holds garage setup adjustments if technique faults exist).
+    """
+    g61 = Garage61Client()
+    stint = g61.get_my_latest_stint(car_slug=car, track_slug=track)
+    car_id = stint.get("car_id")
+    track_id = stint.get("track_id")
+    resolved_car = str(stint.get("car_name") or car or car_id or "gt3")
+    resolved_track = str(stint.get("track_slug") or track or "spa")
+
+    my_slug: str | None = None
+    try:
+        my_slug = g61.get_my_slug()
+    except Exception:
+        my_slug = None
+
+    ref_lap_meta = g61.get_fastest_comparison_lap(
+        car_slug=car_id if car_id is not None else resolved_car,
+        track_slug=track_id if track_id is not None else resolved_track,
+        exclude_driver_slug=my_slug,
+    )
+    ref_lap_id = str(ref_lap_meta["id"])
+    ref_df = g61.download_lap_csv(ref_lap_id)
+
+    # Download up to `max_stint_laps` complete laps from the latest stint
+    stint_lap_metas = stint["complete_laps"][: max(1, int(max_stint_laps))]
+    stint_dfs = [g61.download_lap_csv(str(lap["id"])) for lap in stint_lap_metas]
+
+    best_lap_id = str(stint["best_lap"]["id"])
+    best_idx = next(
+        (i for i, lap in enumerate(stint_lap_metas) if str(lap["id"]) == best_lap_id),
+        0,
+    )
+    best_df = stint_dfs[best_idx]
+
+    math_report = analyze_telemetry(
+        user_lap=best_df,
+        ref_lap=ref_df,
+        track_slug=resolved_track,
+    )
+
+    # Resolve prior baseline stint in the same car (same track first, otherwise latest prior track)
+    baseline_event_id: str | None = None
+    baseline_track_name: str | None = None
+    baseline_lap_ids: list[str] = []
+    baseline_dfs: list[Any] = []
+    try:
+        if baseline_track is not None:
+            prior_stint = g61.get_my_latest_stint(
+                car_slug=car_id if car_id is not None else car,
+                track_slug=baseline_track,
+            )
+            if prior_stint["event_id"] == stint["event_id"]:
+                prior_stint = g61.get_my_latest_stint(
+                    car_slug=car_id if car_id is not None else car,
+                    track_slug=baseline_track,
+                    event_offset=1,
+                )
+        else:
+            try:
+                prior_stint = g61.get_my_latest_stint(
+                    car_slug=car_id if car_id is not None else car,
+                    track_slug=track_id if track_id is not None else track,
+                    event_offset=1,
+                )
+            except Garage61Error:
+                prior_stint = g61.get_my_latest_stint(
+                    car_slug=car_id if car_id is not None else car,
+                    track_slug=None,
+                    event_offset=1,
+                )
+        if prior_stint["event_id"] != stint["event_id"]:
+            baseline_event_id = str(prior_stint["event_id"])
+            baseline_track_name = str(prior_stint.get("track_name") or prior_stint.get("track_slug") or "")
+            base_metas = prior_stint["complete_laps"][: max(1, int(max_baseline_laps))]
+            baseline_lap_ids = [str(lap["id"]) for lap in base_metas]
+            baseline_dfs = [g61.download_lap_csv(lid) for lid in baseline_lap_ids]
+    except Exception as exc:
+        logger.debug("No prior baseline stint resolved: %s", exc)
+
+    brake_comparison = compare_brake_sessions(
+        after_laps=stint_dfs,
+        before_laps=baseline_dfs if baseline_dfs else None,
+        ref_lap=ref_df,
+    )
+
+    technique_fault_isolated = bool(math_report["technique_fault_isolated"])
+    allow_setup_adjustments = not technique_fault_isolated
+
+    payload: dict[str, Any] = {
+        "car": resolved_car,
+        "track": resolved_track,
+        "event_id": stint["event_id"],
+        "stint_lap_ids": [str(lap["id"]) for lap in stint_lap_metas],
+        "best_lap_id": best_lap_id,
+        "reference_lap_id": ref_lap_id,
+        "baseline_event_id": baseline_event_id,
+        "baseline_track": baseline_track_name,
+        "baseline_lap_ids": baseline_lap_ids,
+        "technique_fault_isolated": technique_fault_isolated,
+        "allow_setup_adjustments": allow_setup_adjustments,
+        "flaws": math_report["flaws"],
+        "corners": math_report["corners"],
+        "summary_deltas": math_report["summary_deltas"],
+        "top_time_loss_corners": math_report.get("top_time_loss_corners", []),
+        "brake_comparison": brake_comparison,
+        "setup_recommendations": [],
+        "persona_system_prompt": RACE_ENGINEER_SYSTEM_PROMPT,
+    }
+    payload["coaching_diagnostics"] = format_coaching_brief(payload)
+    return payload
 
 
 @mcp.tool()

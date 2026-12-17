@@ -71,6 +71,17 @@ PREMAPPED_TRACKS: dict[str, list[CornerSegment]] = {
         CornerSegment(9, "Turn 10", 5140.0, 5360.0, 5250.0),
         CornerSegment(10, "Turn 11 (Final Corner)", 5380.0, 5580.0, 5480.0),
     ],
+    "watkins-glen-classic-boot": [
+        CornerSegment(1, "Turn 1 (The Ninety)", 160.0, 520.0, 345.0),
+        CornerSegment(2, "The Esses", 530.0, 1420.0, 1107.0),
+        CornerSegment(3, "Turn 5 (Outer Loop / Carousel)", 2020.0, 2520.0, 2261.0),
+        CornerSegment(4, "Turn 6 (The Chute)", 2560.0, 2970.0, 2760.0),
+        CornerSegment(5, "Turn 7 (Toe of the Boot)", 3060.0, 3480.0, 3267.0),
+        CornerSegment(6, "Turn 8 (Heel of the Boot)", 3780.0, 4120.0, 3959.0),
+        CornerSegment(7, "Turn 9 (Off-Camber Left)", 4120.0, 4460.0, 4272.0),
+        CornerSegment(8, "Turn 10 (Fast Left)", 4480.0, 4760.0, 4580.0),
+        CornerSegment(9, "Turn 11 (Final Corner)", 4780.0, 5180.0, 4982.0),
+    ],
     "road-america": [
         CornerSegment(1, "Turn 1", 780.0, 1140.0, 960.0),
         CornerSegment(2, "Turn 3", 1420.0, 1760.0, 1590.0),
@@ -96,6 +107,10 @@ TRACK_SLUG_ALIASES: dict[str, str] = {
     "watkins-glen": "watkins-glen",
     "watkins-glen-boot": "watkins-glen",
     "watkins-glen-international": "watkins-glen",
+    "watkins-glen-international-boot": "watkins-glen",
+    "watkins-glen-classic-boot": "watkins-glen-classic-boot",
+    "watkins-glen-international-classic-boot": "watkins-glen-classic-boot",
+    "watkins-glen-classic": "watkins-glen-classic-boot",
     "road-america": "road-america",
     "roadamerica": "road-america",
 }

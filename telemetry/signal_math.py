@@ -81,6 +81,7 @@ OPTIONAL_CHANNELS = (
     "abs_active",
     "gear",
     "rpm",
+    "lap_dist_pct",
 )
 
 
@@ -209,7 +210,11 @@ def _to_channel_dict(lap_data: Any) -> dict[str, np.ndarray]:
         from telemetry.g61_client import normalize_telemetry_columns
 
         df = normalize_telemetry_columns(lap_data)
-        raw: Mapping[str, Any] = {col: df[col].to_numpy(dtype=float) for col in df.columns if np.issubdtype(df[col].dtype, np.number)}
+        raw: Mapping[str, Any] = {
+            col: df[col].to_numpy(dtype=float)
+            for col in df.columns
+            if np.issubdtype(df[col].dtype, np.number) or np.issubdtype(df[col].dtype, np.bool_)
+        }
     elif isinstance(lap_data, Mapping):
         raw = {k: np.asarray(v, dtype=float) for k, v in lap_data.items()}
     else:
@@ -312,9 +317,25 @@ def align_laps_spatially(
     track_length_m: float | None = None,
     step_m: float = 1.0,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
-    """Interpolate both user and reference laps onto an identical 1.0m distance axis."""
+    """Interpolate both user and reference laps onto an identical 1.0m distance axis.
+
+    When both laps include `lap_dist_pct` (from Garage 61 CSV exports), locks both laps to
+    a shared canonical track length derived from the reference lap so spatial progress
+    aligns precisely along the track centerline.
+    """
     u_ch = _to_channel_dict(user_lap)
     r_ch = _to_channel_dict(ref_lap)
+
+    if "lap_dist_pct" in u_ch and "lap_dist_pct" in r_ch:
+        if track_length_m is not None:
+            canonical_len = float(track_length_m)
+        else:
+            r_pct_max = float(np.max(r_ch["lap_dist_pct"]))
+            canonical_len = float(np.max(r_ch["distance_m"])) / max(0.5, r_pct_max)
+        u_ch = dict(u_ch)
+        r_ch = dict(r_ch)
+        u_ch["distance_m"] = u_ch["lap_dist_pct"] * canonical_len
+        r_ch["distance_m"] = r_ch["lap_dist_pct"] * canonical_len
 
     min_s = float(max(np.min(u_ch["distance_m"]), np.min(r_ch["distance_m"])))
     if min_s < 1.0:
@@ -1494,4 +1515,331 @@ def analyze_telemetry(
         top_time_loss_corners=top_time_loss_corners,
     )
     return report.to_dict()
+
+
+# -----------------------------------------------------------------------------
+# Stint & Cross-Session Brake Pedal Trace Profiling (Deterministic NumPy/SciPy)
+# -----------------------------------------------------------------------------
+
+
+def extract_brake_profile(
+    lap_data: Any,
+    lap_label: str = "lap",
+    min_zone_span_m: float = 15.0,
+    min_peak_brake: float = 0.25,
+) -> dict[str, Any]:
+    """Deterministically segment every braking zone on a 1.0m grid and extract brake-pedal metrics.
+
+    Captures hardware calibration / pedal-change diagnostics across any track:
+    - WOT resting brake drag check (brake > 0.5% while throttle > 95%)
+    - Total lap braking time (s), ABS active time (s), and ABS % of braking time
+    - Per-zone peak brake %, peak decel G, initial rise times & attack rate (%/s)
+    - Spike-and-drop indicator (pressure drop in first 10m after peak brake)
+    - Release linearity (R-squared), trail-off gradient (%/m), mid-release re-applications (%),
+      release chatter RMS, 5%-45% trail-braking band distance (m), trail overlap (G*m),
+      dead-time coasting (m), and ABS active meters / % of zone.
+    """
+    raw_ch = _to_channel_dict(lap_data)
+    res = resample_lap_spatial(raw_ch, step_m=1.0)
+    s = res["distance_m"]
+    t = res["time_s"]
+    v = res["speed"]
+    b = res["brake"]
+    th = res["throttle"]
+    ay = res["lat_accel_g"]
+    ax = res["lon_accel_g"]
+    steer = res["steering_deg"]
+    abs_act = res.get("abs_active", np.zeros_like(b))
+
+    # Lap-level timing & WOT brake-drag check on raw time-domain samples
+    raw_t = raw_ch["time_s"]
+    raw_b = raw_ch["brake"]
+    raw_th = raw_ch["throttle"]
+    raw_abs = raw_ch.get("abs_active", np.zeros_like(raw_b))
+    dt_raw = np.diff(raw_t, prepend=raw_t[0])
+    if dt_raw.size > 1:
+        dt_raw[0] = dt_raw[1]
+    dt_raw = np.maximum(dt_raw, 0.0)
+
+    total_brake_time_s = float(np.sum(dt_raw[raw_b >= 0.05]))
+    total_abs_time_s = float(np.sum(dt_raw[raw_abs >= 0.5]))
+    abs_pct_of_brake_time = float(total_abs_time_s / max(0.01, total_brake_time_s) * 100.0) if total_brake_time_s > 0 else 0.0
+
+    wot_mask = raw_th > 0.95
+    wot_count = int(np.sum(wot_mask))
+    if wot_count > 0:
+        wot_b = raw_b[wot_mask]
+        wot_drag_samples = int(np.sum((wot_b > 0.005) & (wot_b < 0.10)))
+        wot_drag_pct = float(wot_drag_samples / wot_count * 100.0)
+        wot_drag_max_pct = float(np.max(wot_b) * 100.0)
+    else:
+        wot_drag_samples = 0
+        wot_drag_pct = 0.0
+        wot_drag_max_pct = 0.0
+
+    # Segment contiguous braking zones on the 1.0m spatial grid
+    braking = b >= 0.03
+    padded = np.concatenate(([False], braking, [False]))
+    starts = np.where(padded[1:] & ~padded[:-1])[0]
+    ends = np.where(~padded[1:] & padded[:-1])[0] - 1
+
+    merged: list[tuple[int, int]] = []
+    for st, en in zip(starts, ends):
+        if merged and (s[st] - s[merged[-1][1]]) <= 5.0:
+            merged[-1] = (merged[-1][0], int(en))
+        else:
+            merged.append((int(st), int(en)))
+
+    zones: list[dict[str, Any]] = []
+    zone_idx = 0
+    for st, en in merged:
+        span_m = float(s[en] - s[st])
+        peak_b = float(np.max(b[st : en + 1]))
+        if span_m < min_zone_span_m or peak_b < min_peak_brake:
+            continue
+        zone_idx += 1
+
+        win_st = max(0, st - 5)
+        win_en = min(len(s) - 1, en + 120)
+        seg_s = s[win_st : win_en + 1]
+        seg_t = t[win_st : win_en + 1]
+        seg_b = b[win_st : win_en + 1]
+        seg_th = th[win_st : win_en + 1]
+        seg_v = v[win_st : win_en + 1]
+        seg_ay = ay[win_st : win_en + 1]
+        seg_steer = steer[win_st : win_en + 1]
+
+        apex_search_end = min(len(seg_v), (en - win_st) + 80)
+        local_apex = int(np.argmin(seg_v[:apex_search_end]))
+        turn_in = _find_turn_in_index(seg_steer, seg_ay, seg_b, local_apex)
+
+        rise_time_s = _compute_brake_rise_time(seg_t, seg_b)
+
+        b_zone = b[st : en + 1]
+        t_zone = t[st : en + 1]
+        s_zone = s[st : en + 1]
+        peak_rel_idx = int(np.argmax(b_zone))
+
+        lo_thr = 0.10 * peak_b
+        hi_thr = 0.80 * peak_b
+        lo_candidates = np.where(b_zone >= lo_thr)[0]
+        hi_candidates = np.where(b_zone >= hi_thr)[0]
+        lo_i = int(lo_candidates[0]) if lo_candidates.size > 0 else 0
+        hi_i = int(hi_candidates[0]) if hi_candidates.size > 0 else peak_rel_idx
+        rise_10_80_peak_s = max(0.0, float(t_zone[hi_i] - t_zone[lo_i]))
+        attack_rate_pct_s = (
+            float((hi_thr - lo_thr) * 100.0 / rise_10_80_peak_s) if rise_10_80_peak_s > 1e-4 else 0.0
+        )
+
+        rel_b = b_zone[peak_rel_idx:]
+        rel_s = s_zone[peak_rel_idx:]
+        rel_span_m = float(rel_s[-1] - rel_s[0]) if rel_s.size > 1 else 0.0
+        trail_band_5_45_m = float(np.sum((rel_b >= 0.05) & (rel_b <= 0.45)))
+
+        trail_off_grad = _compute_trail_off_gradient(seg_s, seg_b, turn_in, local_apex)
+
+        reversals = 0
+        reapply_sum_pct = 0.0
+        rel_jerk_rms = 0.0
+        rel_linearity_r2 = 0.0
+        if rel_b.size >= 4:
+            db = np.diff(rel_b) * 100.0
+            reapply_sum_pct = float(np.sum(np.maximum(0.0, db)))
+            pos = db > 1.5
+            p_pad = np.concatenate(([False], pos, [False]))
+            reversals = int(np.sum(p_pad[1:] & ~p_pad[:-1]))
+            d2b = np.diff(rel_b, n=2) * 100.0
+            rel_jerk_rms = float(np.sqrt(np.mean(np.square(d2b))))
+            x = rel_s - rel_s[0]
+            if float(np.std(x)) > 1e-6 and float(np.std(rel_b)) > 1e-6:
+                corr = float(np.corrcoef(x, rel_b)[0, 1])
+                rel_linearity_r2 = corr * corr
+
+        drop_10m_pct = (
+            float((rel_b[0] - rel_b[min(10, len(rel_b) - 1)]) * 100.0) if rel_b.size > 1 else 0.0
+        )
+        trail_overlap = _compute_trail_brake_overlap_integral(seg_s, seg_b, seg_ay, turn_in, local_apex)
+        coasting_m = _max_contiguous_coasting_meters(seg_s, seg_b, seg_th, turn_in, local_apex)
+
+        abs_m = float(np.sum(abs_act[st : en + 1] >= 0.5))
+        abs_pct_zone = float(abs_m / max(1.0, span_m) * 100.0)
+        peak_decel_g = float(-np.min(ax[st : en + 1]))
+
+        zones.append(
+            {
+                "zone_index": zone_idx,
+                "start_m": round(float(s[st]), 1),
+                "peak_m": round(float(s_zone[peak_rel_idx]), 1),
+                "end_m": round(float(s[en]), 1),
+                "apex_m": round(float(seg_s[local_apex]), 1),
+                "span_m": round(span_m, 1),
+                "release_span_m": round(rel_span_m, 1),
+                "trail_band_5_45_m": round(trail_band_5_45_m, 1),
+                "v_entry_kph": round(float(v[st] * 3.6), 1),
+                "v_min_kph": round(float(seg_v[local_apex] * 3.6), 1),
+                "peak_brake_pct": round(peak_b * 100.0, 1),
+                "peak_decel_g": round(peak_decel_g, 2),
+                "rise_time_s": round(rise_time_s, 3),
+                "rise_10_80_peak_s": round(rise_10_80_peak_s, 3),
+                "attack_rate_pct_s": round(attack_rate_pct_s, 1),
+                "drop_10m_after_peak_pct": round(drop_10m_pct, 1),
+                "trail_off_grad_pct_m": round(trail_off_grad, 2),
+                "release_linearity_r2": round(rel_linearity_r2, 3),
+                "release_reapply_pct": round(reapply_sum_pct, 1),
+                "release_reversals": reversals,
+                "release_chatter_rms": round(rel_jerk_rms, 2),
+                "trail_overlap_gm": round(trail_overlap, 2),
+                "coasting_m": round(coasting_m, 1),
+                "abs_m": round(abs_m, 1),
+                "abs_pct_zone": round(abs_pct_zone, 1),
+            }
+        )
+
+    return {
+        "lap_label": lap_label,
+        "track_length_m": round(float(s[-1] - s[0]), 1),
+        "lap_time_s": round(float(t[-1] - t[0]), 3),
+        "total_brake_time_s": round(total_brake_time_s, 2),
+        "total_abs_time_s": round(total_abs_time_s, 2),
+        "abs_pct_of_brake_time": round(abs_pct_of_brake_time, 1),
+        "wot_brake_drag_samples": wot_drag_samples,
+        "wot_brake_drag_pct_of_wot": round(wot_drag_pct, 2),
+        "wot_brake_drag_max_pct": round(wot_drag_max_pct, 2),
+        "braking_zones": zones,
+    }
+
+
+def summarize_brake_profiles(
+    profiles: list[dict[str, Any]],
+    min_peak_pct: float = 40.0,
+) -> dict[str, Any]:
+    """Aggregate brake-pedal metrics across one or more lap profiles for heavy braking zones."""
+    if not profiles:
+        return {"lap_count": 0, "zone_count": 0}
+
+    zones = [
+        z
+        for prof in profiles
+        for z in prof.get("braking_zones", [])
+        if float(z.get("peak_brake_pct", 0.0)) >= min_peak_pct
+    ]
+    abs_time_pcts = [float(p.get("abs_pct_of_brake_time", 0.0)) for p in profiles]
+    wot_drag_pcts = [float(p.get("wot_brake_drag_pct_of_wot", 0.0)) for p in profiles]
+
+    summary: dict[str, Any] = {
+        "lap_count": len(profiles),
+        "zone_count": len(zones),
+        "lap_abs_pct_of_brake_time_mean": round(float(np.mean(abs_time_pcts)), 1),
+        "wot_brake_drag_pct_mean": round(float(np.mean(wot_drag_pcts)), 2),
+    }
+    if not zones:
+        return summary
+
+    metric_keys = (
+        "peak_brake_pct",
+        "peak_decel_g",
+        "rise_time_s",
+        "rise_10_80_peak_s",
+        "attack_rate_pct_s",
+        "drop_10m_after_peak_pct",
+        "trail_off_grad_pct_m",
+        "release_linearity_r2",
+        "release_reapply_pct",
+        "release_reversals",
+        "release_chatter_rms",
+        "trail_band_5_45_m",
+        "trail_overlap_gm",
+        "coasting_m",
+        "abs_m",
+        "abs_pct_zone",
+    )
+    for key in metric_keys:
+        arr = np.array([float(z[key]) for z in zones], dtype=float)
+        summary[key] = {
+            "mean": round(float(np.mean(arr)), 3),
+            "median": round(float(np.median(arr)), 3),
+            "p25": round(float(np.percentile(arr, 25)), 3),
+            "p75": round(float(np.percentile(arr, 75)), 3),
+            "max": round(float(np.max(arr)), 3),
+        }
+
+    pks = np.array([float(z["peak_brake_pct"]) for z in zones], dtype=float)
+    abs_ms = np.array([float(z["abs_m"]) for z in zones], dtype=float)
+    grads = np.array([float(z["trail_off_grad_pct_m"]) for z in zones], dtype=float)
+
+    summary["pct_zones_over_75pct_brake"] = round(float(np.mean(pks >= 75.0) * 100.0), 1)
+    summary["pct_zones_over_85pct_brake"] = round(float(np.mean(pks >= 85.0) * 100.0), 1)
+    summary["pct_zones_abs_over_15m"] = round(float(np.mean(abs_ms > 15.0) * 100.0), 1)
+    summary["pct_zones_trail_off_over_10"] = round(float(np.mean(grads > 10.0) * 100.0), 1)
+    return summary
+
+
+def compare_brake_sessions(
+    after_laps: list[Any],
+    before_laps: list[Any] | None = None,
+    ref_lap: Any | None = None,
+    min_peak_pct: float = 40.0,
+) -> dict[str, Any]:
+    """Compare brake-pedal trace metrics across a current stint, an optional prior baseline, and a reference lap."""
+    after_profiles = [extract_brake_profile(lap, lap_label=f"after_lap_{i + 1}") for i, lap in enumerate(after_laps)]
+    before_profiles = (
+        [extract_brake_profile(lap, lap_label=f"before_lap_{i + 1}") for i, lap in enumerate(before_laps)]
+        if before_laps
+        else []
+    )
+    ref_profiles = [extract_brake_profile(ref_lap, lap_label="reference")] if ref_lap is not None else []
+
+    after_summary = summarize_brake_profiles(after_profiles, min_peak_pct=min_peak_pct)
+    before_summary = summarize_brake_profiles(before_profiles, min_peak_pct=min_peak_pct) if before_profiles else {}
+    ref_summary = summarize_brake_profiles(ref_profiles, min_peak_pct=min_peak_pct) if ref_profiles else {}
+
+    def _med_delta(a: dict[str, Any], b: dict[str, Any], key: str) -> float | None:
+        if key in a and key in b and isinstance(a[key], dict) and isinstance(b[key], dict):
+            return round(float(a[key]["median"]) - float(b[key]["median"]), 3)
+        return None
+
+    deltas_vs_before: dict[str, Any] = {}
+    if before_summary.get("zone_count", 0) > 0 and after_summary.get("zone_count", 0) > 0:
+        deltas_vs_before = {
+            "peak_brake_median_delta_pct": _med_delta(after_summary, before_summary, "peak_brake_pct"),
+            "rise_10_80_median_delta_s": _med_delta(after_summary, before_summary, "rise_10_80_peak_s"),
+            "drop_10m_median_delta_pct": _med_delta(after_summary, before_summary, "drop_10m_after_peak_pct"),
+            "trail_off_grad_median_delta_pct_m": _med_delta(after_summary, before_summary, "trail_off_grad_pct_m"),
+            "release_linearity_median_delta": _med_delta(after_summary, before_summary, "release_linearity_r2"),
+            "release_chatter_median_delta": _med_delta(after_summary, before_summary, "release_chatter_rms"),
+            "trail_band_5_45_median_delta_m": _med_delta(after_summary, before_summary, "trail_band_5_45_m"),
+            "coasting_median_delta_m": _med_delta(after_summary, before_summary, "coasting_m"),
+            "lap_abs_pct_delta": round(
+                float(after_summary["lap_abs_pct_of_brake_time_mean"])
+                - float(before_summary["lap_abs_pct_of_brake_time_mean"]),
+                1,
+            ),
+        }
+
+    deltas_vs_ref: dict[str, Any] = {}
+    if ref_summary.get("zone_count", 0) > 0 and after_summary.get("zone_count", 0) > 0:
+        deltas_vs_ref = {
+            "peak_brake_median_delta_pct": _med_delta(after_summary, ref_summary, "peak_brake_pct"),
+            "rise_10_80_median_delta_s": _med_delta(after_summary, ref_summary, "rise_10_80_peak_s"),
+            "drop_10m_median_delta_pct": _med_delta(after_summary, ref_summary, "drop_10m_after_peak_pct"),
+            "trail_off_grad_median_delta_pct_m": _med_delta(after_summary, ref_summary, "trail_off_grad_pct_m"),
+            "release_linearity_median_delta": _med_delta(after_summary, ref_summary, "release_linearity_r2"),
+            "coasting_median_delta_m": _med_delta(after_summary, ref_summary, "coasting_m"),
+            "lap_abs_pct_delta": round(
+                float(after_summary["lap_abs_pct_of_brake_time_mean"])
+                - float(ref_summary["lap_abs_pct_of_brake_time_mean"]),
+                1,
+            ),
+        }
+
+    return {
+        "after_summary": after_summary,
+        "before_summary": before_summary,
+        "reference_summary": ref_summary,
+        "deltas_vs_before": deltas_vs_before,
+        "deltas_vs_reference": deltas_vs_ref,
+        "after_lap_profiles": after_profiles,
+        "before_lap_profiles": before_profiles,
+        "reference_lap_profile": ref_profiles[0] if ref_profiles else None,
+    }
 

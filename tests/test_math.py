@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
-from telemetry.signal_math import align_laps_spatially, analyze_telemetry
+from telemetry.g61_client import normalize_telemetry_columns, resolve_track_slug
+from telemetry.signal_math import (
+    align_laps_spatially,
+    analyze_telemetry,
+    compare_brake_sessions,
+    extract_brake_profile,
+)
 from telemetry.track_sectors import CornerSegment, auto_segment_corners, get_track_corners
 
 
@@ -301,4 +308,110 @@ def test_v_vs_u_exit_compromise_grip_utilization_and_optional_channels() -> None
     assert corner["user_late_downshifts_after_turn_in"] >= 1
     assert corner["user_grip_utilization_pct"] > 0.0
     assert corner["ref_grip_utilization_pct"] > 0.0
+
+
+def test_lap_dist_pct_wraparound_and_boolean_abs_active() -> None:
+    """Verify real Garage 61 CSV shape (`LapDistPct` + boolean `ABSActive`) normalizes and detects ABS."""
+    ref = make_reference_corner_lap(num_points=301)
+    s = ref["distance_m"]
+    # Build raw Garage 61-style DataFrames with LapDistPct [0..1], bool ABSActive, and S/F wraparound rows
+    n = len(s)
+    pct = s / 300.0
+
+    def _to_g61_df(d: dict[str, np.ndarray], abs_mask: np.ndarray) -> pd.DataFrame:
+        # Prepend 2 wraparound rows (0.996, 0.999) and append 1 trailing wraparound row (0.001)
+        pct_wrapped = np.concatenate(([0.996, 0.999], pct, [0.001]))
+        speed_w = np.concatenate(([50.0, 50.0], d["speed"], [50.0]))
+        brake_w = np.concatenate(([0.0, 0.0], d["brake"], [0.0]))
+        throttle_w = np.concatenate(([1.0, 1.0], d["throttle"], [1.0]))
+        steer_rad = np.radians(np.concatenate(([0.0, 0.0], d["steering_deg"], [0.0])))
+        lat_mps2 = np.concatenate(([0.0, 0.0], d["lat_accel_g"], [0.0])) * 9.80665
+        lon_mps2 = np.concatenate(([0.0, 0.0], d["lon_accel_g"], [0.0])) * 9.80665
+        abs_bool = np.concatenate(([False, False], abs_mask, [False])).astype(bool)
+        return pd.DataFrame(
+            {
+                "LapDistPct": pct_wrapped,
+                "Speed": speed_w,
+                "Brake": brake_w,
+                "Throttle": throttle_w,
+                "SteeringWheelAngle": steer_rad,
+                "LatAccel": lat_mps2,
+                "LongAccel": lon_mps2,
+                "ABSActive": abs_bool,
+            }
+        )
+
+    ref_df = _to_g61_df(ref, np.zeros(n, dtype=bool))
+    user_abs_mask = (s >= 65.0) & (s <= 95.0)
+    user_df = _to_g61_df(ref, user_abs_mask)
+
+    norm_u = normalize_telemetry_columns(user_df, track_length_m=300.0)
+    norm_r = normalize_telemetry_columns(ref_df, track_length_m=300.0)
+    assert len(norm_u) == n  # wraparound rows stripped
+    assert "distance_m" in norm_u.columns
+    assert np.issubdtype(norm_u["abs_active"].dtype, np.floating)
+
+    report = analyze_telemetry(norm_u, norm_r, segments=SINGLE_CORNER)
+    corner = report["corners"][0]
+    assert corner["user_abs_active_distance_m"] >= 28.0
+    assert corner["ref_abs_active_distance_m"] == 0.0
+    assert corner["excessive_abs_intervention"] is True
+
+
+def test_watkins_glen_classic_boot_corners_and_slug_resolution() -> None:
+    """Verify Watkins Glen Classic Boot has its own corner map distinct from Boot (Inner Loop)."""
+    boot_corners = get_track_corners("watkins-glen")
+    classic_corners = get_track_corners("watkins-glen-classic-boot")
+
+    assert any("Inner Loop" in c.name for c in boot_corners)
+    assert not any("Inner Loop" in c.name for c in classic_corners)
+    assert len(classic_corners) == 9
+    assert classic_corners[0].start_m == 160.0
+    assert classic_corners[0].end_m == 520.0
+    assert "Outer Loop" in classic_corners[2].name
+
+    assert (
+        resolve_track_slug({"name": "Watkins Glen International", "variant": "Classic Boot"})
+        == "watkins-glen-classic-boot"
+    )
+    assert (
+        resolve_track_slug({"name": "Watkins Glen International", "variant": "Boot"})
+        == "watkins-glen"
+    )
+
+
+def test_extract_and_compare_brake_sessions() -> None:
+    """Verify deterministic brake-pedal profiling catches peak spike, 10m drop, ABS %, and WOT drag."""
+    ref = make_reference_corner_lap()
+    s = ref["distance_m"]
+    ref["abs_active"] = np.zeros_like(s)
+
+    # Before lap: 65% peak plateau, smooth trail-off, 10m ABS
+    before = make_reference_corner_lap()
+    before["brake"] = np.zeros_like(s)
+    before["brake"][(s >= 60.0) & (s < 63.0)] = np.linspace(0.05, 0.65, np.sum((s >= 60.0) & (s < 63.0)))
+    before["brake"][(s >= 63.0) & (s <= 80.0)] = 0.64
+    before["brake"][(s > 80.0) & (s <= 150.0)] = np.linspace(0.64, 0.05, np.sum((s > 80.0) & (s <= 150.0)))
+    before["abs_active"] = np.where((s >= 65.0) & (s <= 75.0), 1.0, 0.0)
+
+    # After lap (softer pedal overshoot): 92% sharp spike -> 25% drop in 10m -> linear bleed, 30m ABS
+    after = make_reference_corner_lap()
+    after["brake"] = np.zeros_like(s)
+    after["brake"][(s >= 60.0) & (s < 62.0)] = np.linspace(0.05, 0.92, np.sum((s >= 60.0) & (s < 62.0)))
+    after["brake"][(s >= 62.0) & (s <= 72.0)] = np.linspace(0.92, 0.67, np.sum((s >= 62.0) & (s <= 72.0)))
+    after["brake"][(s > 72.0) & (s <= 150.0)] = np.linspace(0.67, 0.05, np.sum((s > 72.0) & (s <= 150.0)))
+    after["abs_active"] = np.where((s >= 62.0) & (s <= 92.0), 1.0, 0.0)
+
+    prof_after = extract_brake_profile(after, lap_label="after")
+    assert prof_after["wot_brake_drag_samples"] == 0
+    assert len(prof_after["braking_zones"]) == 1
+    assert prof_after["braking_zones"][0]["peak_brake_pct"] >= 90.0
+    assert prof_after["braking_zones"][0]["drop_10m_after_peak_pct"] >= 20.0
+    assert prof_after["braking_zones"][0]["abs_m"] >= 28.0
+
+    comp = compare_brake_sessions(after_laps=[after], before_laps=[before], ref_lap=ref)
+    assert comp["deltas_vs_before"]["peak_brake_median_delta_pct"] > 20.0
+    assert comp["deltas_vs_before"]["drop_10m_median_delta_pct"] > 15.0
+    assert comp["deltas_vs_before"]["lap_abs_pct_delta"] > 10.0
+    assert comp["after_summary"]["wot_brake_drag_pct_mean"] == 0.0
 
