@@ -431,5 +431,29 @@ def test_antigravity_env_setup_files() -> None:
     assert skill_text.startswith("---\nname: iracing-engineer-mcp\n")
 
 
+def test_plain_english_coaching_standards() -> None:
+    """Verify persona prompt, SKILL.md, and AGENTS.md enforce plain-English coaching without LaTeX math."""
+    from pathlib import Path
+
+    from mcp_server.persona_prompts import RACE_ENGINEER_SYSTEM_PROMPT
+
+    repo_root = Path(__file__).resolve().parent.parent
+    skill_text = (repo_root / ".agents" / "skills" / "iracing-engineer-mcp" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    agents_text = (repo_root / "AGENTS.md").read_text(encoding="utf-8")
+
+    assert "$" not in RACE_ENGINEER_SYSTEM_PROMPT
+    assert "\\(" not in RACE_ENGINEER_SYSTEM_PROMPT
+    assert "\\[" not in RACE_ENGINEER_SYSTEM_PROMPT
+    assert "car lengths" in RACE_ENGINEER_SYSTEM_PROMPT.lower()
+    assert "plain driver feel" in RACE_ENGINEER_SYSTEM_PROMPT.lower()
+
+    assert "Plain-English Driver-Feel Coaching" in skill_text
+    assert "car lengths" in skill_text.lower()
+    assert "Coaching Communication Standards" in agents_text
+    assert "car lengths" in agents_text.lower()
+
+
 
 

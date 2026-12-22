@@ -31,6 +31,12 @@
 - **Static Corpus & Vector Store**: The scraped GitBook documentation (`data/gitbook_docs/`), chunk metadata (`data/gitbook_chunks.json`), and ChromaDB store (`data/chroma_db/`) are version-controlled directly in Git. Never re-introduce live web scraping dependencies unless explicitly requested.
 - **Deterministic Telemetry Math**: All telemetry physics calculations in `telemetry/signal_math.py` must remain strictly deterministic NumPy/SciPy computations without LLM estimation.
 
+## Coaching Communication Standards
+
+- **Plain-English Driver Feel (Math Under the Hood, Feel on Top)**: Keep deterministic telemetry math strictly behind the scenes. Always translate telemetry diagnoses into plain driving language describing what the driver's feet, hands, and the car actually did on track.
+- **Intuitive Numbers Only**: Use concrete, immediately understandable numbers — time lost in seconds (`0.5 s`), speed differences (`10 kph`), distances in **car lengths** (1 car length ≈ `4.5–5 m`) or simple meters, and simple pedal feel (*"a light 10% brush of brake"*, *"half throttle"*).
+- **No Raw Telemetry Math Jargon or LaTeX**: Do not quote abstract telemetry math units (`%/m`, `G*m`, `G-sum`, `R^2`, `RMS`, `%/s`, rise-time decimals) or LaTeX/algebraic formulas unless the user explicitly asks to see the raw math.
+
 ## Graph & Visualization Standards
 
 - **Font**: Whenever the user requests graphs or telemetry visualizations, use `Nunito Sans` everywhere there is text (HTML/CSS, legends, readouts, axis labels, and `<canvas>`/`<svg>` text), with a minimum font size of `14px`.
